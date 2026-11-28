@@ -110,6 +110,7 @@ class GDScriptAnalyzer {
 	GDScriptParser::DataType resolve_infer_template(GDScriptParser::TypeNode *p_type, GDScriptParser::ClassNode *p_class, const String &p_description, const HashMap<int, GDScriptParser::DataType> &p_argument_types, const HashMap<int, Variant> &p_argument_values, const GDScriptParser::Node *p_error_node);
 	GDScriptParser::DataType resolve_infer_parameter_template(const GDScriptParser::ParameterNode *p_parameter, const HashMap<int, GDScriptParser::DataType> &p_argument_types, const HashMap<int, Variant> &p_argument_values, const GDScriptParser::Node *p_error_node);
 	HashSet<int> apply_infer_parameter_types(GDScriptParser::CallNode *p_call, List<GDScriptParser::DataType> &r_par_types);
+	void check_infer_default_argument(const GDScriptParser::CallNode *p_call, const GDScriptParser::ParameterNode *p_parameter, const GDScriptParser::DataType &p_type);
 	GDScriptParser::DataType infer_type_from_call_argument(GDScriptParser::CallNode *p_call, int p_index, const List<GDScriptParser::DataType> &p_par_types, const GDScriptParser::DataType &p_unconverted_argument_type);
 	GDScriptParser::DataType resolve_infer_call_type(const GDScriptParser::DataType &p_return_type, GDScriptParser::CallNode *p_call, const List<GDScriptParser::DataType> &p_par_types, const GDScriptParser::DataType &p_unconverted_argument_type);
 	bool report_invalid_dictionary_with_keys_index(GDScriptParser::SubscriptNode *p_subscript, const GDScriptParser::DataType &p_base_type);

@@ -615,6 +615,20 @@ func _ready():
 
 `self` works in static functions too, since a type annotation doesn't use the instance (see [self as a type](#self-as-a-type)).
 
+A parameter typed with `Infer` nested in its type (`Infer[source[key]]`, `Array[Infer[a]]`, ...) can have a default value. A call can only leave it out when the default value fits the type the other arguments give it, so the argument is optional for some keys and required for others. A key or argument whose type isn't known statically skips the check.
+
+```gdscript
+type Messages = Struct[{ TITLE: Struct[{}], GREETING: Struct[{ name: String }] }]
+
+static func text(key: KeysOf[Messages], values: Infer[Messages[key]] = {}) -> String:
+	return str(key, values)
+
+func _ready():
+	text("TITLE") # OK: "{}" fits "Struct[{}]".
+	text("GREETING", { name = "Ada" }) # OK.
+	text("GREETING") # Error: the default value doesn't fit "Struct[{ name: String }]" (missing required key "name").
+```
+
 #### self as a type
 
 `self` can be used as a type: it's the current class (like `this` types in TypeScript). It works wherever a type or a class is expected, so the generic types work on the class they're written in without repeating its name (or without a `class_name` at all):

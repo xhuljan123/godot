@@ -1723,9 +1723,10 @@ HashSet<int> GDScriptAnalyzer::apply_infer_parameter_types(GDScriptParser::CallN
 			GDScriptParser::DataType erased_type = type;
 			erased_type.infer_template_parameter = nullptr;
 			type = erased_type;
-			if (index >= (int)p_call->arguments.size() || p_call->arguments[index] == nullptr) {
+			const bool is_default = index >= (int)p_call->arguments.size() || p_call->arguments[index] == nullptr;
+			if (is_default && parameter->initializer == nullptr) {
 				index++;
-				continue; // Default value.
+				continue;
 			}
 			HashMap<int, GDScriptParser::DataType> argument_types;
 			HashMap<int, Variant> argument_values;
@@ -1743,8 +1744,12 @@ HashSet<int> GDScriptAnalyzer::apply_infer_parameter_types(GDScriptParser::CallN
 					}
 				}
 			}
-			if (!has_unknown_type) {
+			if (has_unknown_type) {
 				// An argument without a known type can't give the type: only the erased type is checked.
+			} else if (is_default) {
+				// Left out: the default value must fit the type for this call too.
+				check_infer_default_argument(p_call, parameter, resolve_infer_parameter_template(parameter, argument_types, argument_values, p_call));
+			} else {
 				type = resolve_infer_parameter_template(parameter, argument_types, argument_values, p_call->arguments[index]);
 				changed.insert(index);
 			}
@@ -1773,6 +1778,66 @@ HashSet<int> GDScriptAnalyzer::apply_infer_parameter_types(GDScriptParser::CallN
 		index++;
 	}
 	return changed;
+}
+
+// A parameter with `Infer` nested in its type (see `resolve_infer_parameter_template_type()`) left out at a call: its default
+// value must fit the type from the other arguments, so it can only be left out where the default makes sense.
+// `func tr(key: KeysOf[Map], values: Infer[Map[key]] = {})` can be called as `tr("TITLE")` when `Map.TITLE` is
+// `Struct[{}]`, but `tr("GREETING")` is an error when `Map.GREETING` is `Struct[{ name: String }]`.
+void GDScriptAnalyzer::check_infer_default_argument(const GDScriptParser::CallNode *p_call, const GDScriptParser::ParameterNode *p_parameter, const GDScriptParser::DataType &p_type) {
+	const GDScriptParser::ExpressionNode *initializer = p_parameter->initializer;
+	if (initializer == nullptr || !p_type.is_set() || !p_type.is_hard_type() || p_type.is_variant()) {
+		return;
+	}
+	// The keys of a dictionary default value (a literal, or a constant).
+	LocalVector<Variant> keys;
+	bool has_keys = false;
+	if (initializer->type == GDScriptParser::Node::DICTIONARY) {
+		const GDScriptParser::DictionaryNode *dictionary = static_cast<const GDScriptParser::DictionaryNode *>(initializer);
+		has_keys = true;
+		for (const GDScriptParser::DictionaryNode::Pair &element : dictionary->elements) {
+			if (element.key == nullptr) {
+				continue;
+			}
+			if (dictionary->style != GDScriptParser::DictionaryNode::LUA_TABLE && element.key->type == GDScriptParser::Node::IDENTIFIER) {
+				keys.push_back(static_cast<const GDScriptParser::IdentifierNode *>(element.key)->name);
+			} else if (element.key->is_constant) {
+				keys.push_back(element.key->reduced_value);
+			} else {
+				has_keys = false; // A key only known at runtime.
+				break;
+			}
+		}
+	} else if (initializer->is_constant && initializer->reduced_value.get_type() == Variant::DICTIONARY) {
+		has_keys = true;
+		for (const Variant &key : Dictionary(initializer->reduced_value).keys()) {
+			keys.push_back(key);
+		}
+	}
+
+	String reason;
+	if (p_type.is_struct_type() && has_keys) {
+		HashSet<StringName> names;
+		for (const Variant &key : keys) {
+			const Variant::Type key_type = key.get_type();
+			const bool is_name = key_type == Variant::STRING || key_type == Variant::STRING_NAME;
+			if (!is_name || !p_type.struct_keys.has(StringName(key))) {
+				reason = vformat(R"(key "%s" does not exist in it)", key);
+				break;
+			}
+			names.insert(key);
+		}
+		for (int i = 0; i < p_type.struct_keys.size() && reason.is_empty(); i++) {
+			if (!p_type.struct_key_optional[i] && !names.has(p_type.struct_keys[i])) {
+				reason = vformat(R"(missing required key %s)", p_type.get_struct_key_text(i));
+			}
+		}
+	} else if (initializer->type_constraint.is_hard_type() && !initializer->type_constraint.is_variant() && !is_type_compatible(p_type, initializer->type_constraint, true)) {
+		reason = vformat(R"(the default value is "%s")", initializer->type_constraint.to_string());
+	}
+	if (!reason.is_empty()) {
+		push_error(vformat(R"*(Missing argument for parameter "%s" of "%s()": its default value doesn't fit "%s", its type for this call (%s).)*", p_parameter->identifier->name, p_call->function_name, p_type.to_string(), reason), p_call);
+	}
 }
 
 // Type of a call to a function declared with `-> Infer[param]`, from the argument passed for `param`

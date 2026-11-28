@@ -1,0 +1,7 @@
+GDTEST_OK
+~~ WARNING at line 21: (UNSAFE_CALL_ARGUMENT) The argument 1 of the function "text()" requires the subtype "List["TITLE", "GREETING", "OPTIONAL", "COUNT"]" but the supertype "String" was provided.
+TITLE {  }
+OPTIONAL {  }
+GREETING { &"name": "Ada" }
+COUNT 3
+GREETING {  }

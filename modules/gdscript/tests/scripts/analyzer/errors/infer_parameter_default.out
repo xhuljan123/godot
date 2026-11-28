@@ -1,0 +1,4 @@
+GDTEST_ANALYZER_ERROR
+>> ERROR at line 18: Missing argument for parameter "values" of "text()": its default value doesn't fit "Struct[{ name: String }]", its type for this call (missing required key "name").
+>> ERROR at line 19: Missing argument for parameter "values" of "with_extra()": its default value doesn't fit "Struct[{}]", its type for this call (key "other" does not exist in it).
+>> ERROR at line 20: Missing argument for parameter "value" of "number()": its default value doesn't fit "Struct[{}]", its type for this call (the default value is "int").
