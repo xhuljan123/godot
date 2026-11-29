@@ -163,6 +163,12 @@ public:
 		// Return type of a function declared with `-> Infer[...]` (or `Infer` nested in its return type): each call
 		// is typed by resolving the return type again with the arguments (see `FunctionNode::return_infer_template`).
 		const FunctionNode *infer_return_template_function = nullptr;
+		// Type of a struct key declared as `Infer[key]` or `Infer[Source[key]]`, where `key` is an earlier key of the same
+		// struct (`Struct[{ name: KeysOf[Foo], value: Infer[Foo[name]] }]`): a `Variant` that each struct literal types from
+		// the value it gives for `key` (see `GDScriptAnalyzer::resolve_struct_key_infer_type()`). Empty for any other type.
+		StringName infer_struct_key;
+		// The struct type of `Source` for `Infer[Source[key]]` (size 1), empty for `Infer[key]`.
+		Vector<DataType> infer_struct_source;
 
 		enum Kind {
 			BUILTIN,
@@ -525,6 +531,8 @@ public:
 			infer_element_parameter_indices = p_other.infer_element_parameter_indices;
 			infer_template_parameter = p_other.infer_template_parameter;
 			infer_return_template_function = p_other.infer_return_template_function;
+			infer_struct_key = p_other.infer_struct_key;
+			infer_struct_source = p_other.infer_struct_source;
 		}
 
 		DataType() = default;
@@ -1629,6 +1637,9 @@ public:
 		// `Infer[target[key]]` where `target` is an earlier parameter: its index. The source type is then the type of the
 		// argument passed for it at each call (see `GDScriptAnalyzer::resolve_infer_value_type()`). -1 otherwise.
 		int infer_value_source_parameter_index = -1;
+		// `Infer[key]` / `Infer[Source[key]]` as the type of a struct key, where `key` is an earlier key of the same struct
+		// (set by the parser): typed from the value given for `key` in each struct literal, not from a parameter.
+		StringName infer_struct_key;
 
 		// `List["foo", "bar", 1]`: the accepted values (constant expressions).
 		bool is_value_list = false;
@@ -2070,6 +2081,7 @@ private:
 	ExpressionNode *parse_invalid_token(ExpressionNode *p_previous_operand, bool p_can_assign);
 	TypeNode *parse_type(bool p_allow_void = false);
 	bool is_struct_key_on_next_line() const;
+	void mark_struct_key_infer(const TypeNode::StructField &p_field, int p_field_index, const HashMap<StringName, int> &p_keys, TypeNode *p_type, bool p_is_key_type);
 
 public:
 	// Whether an attribute/subscript/call chain contains an optional link (`?.`).

@@ -1299,28 +1299,23 @@ int GDScriptAnalyzer::find_earlier_infer_parameter(GDScriptParser::FunctionNode 
 	return -1;
 }
 
-// `value: Infer[source[key]]` in the type of the parameter at `p_index`: `source` is a struct type (`Foo`, `Other.Foo`), a
-// GDScript class (`MyClass`, or `self` for the current class), or a variable, constant or member of one of them (`foo`, `self.foo`),
-// and `key` an earlier parameter. A class is used like `StructFromClass[MyClass]`: its member variables are the keys. Stores the struct type in
-// `infer_value_source_type`, and returns the index of `key` (marked like `Infer` references, see `resolve_infer_parameter_reference()`).
-int GDScriptAnalyzer::resolve_infer_value_reference(GDScriptParser::FunctionNode *p_function, int p_index, GDScriptParser::TypeNode *p_type) {
-	static constexpr const char *expected = R"*("Infer[source[key]]" expects a struct or a class (value or type, or "self") indexed by a parameter, like "func foo(key: KeysOf[Foo], value: Infer[Foo[key]])")*";
-	p_type->infer_parameter_index = -2;
+// The `source[key]` of `Infer[source[key]]`: `key` must be a name, and `source` only `self`, an identifier or an attribute chain
+// (`foo`, `Other.Foo`, `self.foo`). Returns null after reporting an error (`p_expected` describes the valid form).
+GDScriptParser::SubscriptNode *GDScriptAnalyzer::get_infer_value_subscript(GDScriptParser::TypeNode *p_type, const char *p_expected) {
 	GDScriptParser::ExpressionNode *argument = p_type->infer_value_expression;
 	if (argument == nullptr) {
-		return -1; // Error already reported by the parser.
+		return nullptr; // Error already reported by the parser.
 	}
 	GDScriptParser::SubscriptNode *subscript = argument->type == GDScriptParser::Node::SUBSCRIPT ? static_cast<GDScriptParser::SubscriptNode *>(argument) : nullptr;
 	if (subscript == nullptr || subscript->is_attribute || subscript->is_optional || subscript->base == nullptr || subscript->index == nullptr || subscript->index->type != GDScriptParser::Node::IDENTIFIER) {
-		push_error(vformat(R"(%s.)", expected), argument);
-		return -1;
+		push_error(vformat(R"(%s.)", p_expected), argument);
+		return nullptr;
 	}
 
-	// The source: only `self`, identifiers and attribute chains (`foo`, `Other.Foo`, `self.foo`).
 	const GDScriptParser::ExpressionNode *node = subscript->base;
 	while (true) {
 		if (node->type == GDScriptParser::Node::IDENTIFIER || node->type == GDScriptParser::Node::SELF) {
-			break;
+			return subscript;
 		}
 		if (node->type == GDScriptParser::Node::SUBSCRIPT) {
 			const GDScriptParser::SubscriptNode *attribute = static_cast<const GDScriptParser::SubscriptNode *>(node);
@@ -1329,7 +1324,57 @@ int GDScriptAnalyzer::resolve_infer_value_reference(GDScriptParser::FunctionNode
 				continue;
 			}
 		}
-		push_error(vformat(R"(%s.)", expected), subscript->base);
+		push_error(vformat(R"(%s.)", p_expected), subscript->base);
+		return nullptr;
+	}
+}
+
+// The struct type of a `source` that isn't a parameter (see `get_infer_value_subscript()`): a struct type (`Foo`, `Other.Foo`),
+// a GDScript class (`MyClass`, or `self`), used like `StructFromClass[MyClass]` (then also given in `r_class`), or a variable,
+// constant or member of one of them. Returns an unset type after reporting an error.
+GDScriptParser::DataType GDScriptAnalyzer::resolve_infer_value_source(GDScriptParser::TypeNode *p_type, GDScriptParser::SubscriptNode *p_subscript, const char *p_expected, GDScriptParser::ClassNode *&r_class) {
+	r_class = nullptr;
+	// A type annotation doesn't access the value (like `TypeOf`): members can be used in static functions too.
+	// Names are reduced directly (like in `KeysOf`), so a type alias (`type Settings = Struct[...]`) gives its type
+	// instead of the "cannot be used as a value" error of `reduce_expression()`.
+	const bool previous_static_context = static_context;
+	static_context = false;
+	const int error_count = parser->errors.size();
+	if (p_subscript->base->type == GDScriptParser::Node::IDENTIFIER) {
+		reduce_identifier(static_cast<GDScriptParser::IdentifierNode *>(p_subscript->base), true);
+	} else if (p_subscript->base->type == GDScriptParser::Node::SUBSCRIPT) {
+		reduce_subscript(static_cast<GDScriptParser::SubscriptNode *>(p_subscript->base), true);
+	} else {
+		reduce_expression(p_subscript->base);
+	}
+	static_context = previous_static_context;
+	GDScriptParser::DataType source_type = p_subscript->base->type_constraint;
+	if (!source_type.is_set() || source_type.kind == GDScriptParser::DataType::UNRESOLVED || parser->errors.size() > error_count) {
+		return GDScriptParser::DataType(); // Error already reported (like an undeclared identifier, typed as `Variant`).
+	}
+	source_type = type_from_metatype(source_type);
+	if (source_type.kind == GDScriptParser::DataType::CLASS && source_type.class_type != nullptr) {
+		// `Infer[self[key]]`, `Infer[MyClass[key]]`: the member variables of the class.
+		r_class = source_type.class_type;
+		source_type = make_struct_type_from_class(source_type.class_type, p_subscript->base);
+	}
+	if (!source_type.is_struct_type()) {
+		push_error(vformat(R"(%s, but "%s" is "%s".)", p_expected, GDScriptParser::type_node_to_string(p_type).trim_prefix("Infer[").get_slice("[", 0), source_type.to_string()), p_subscript->base);
+		r_class = nullptr;
+		return GDScriptParser::DataType();
+	}
+	return source_type;
+}
+
+// `value: Infer[source[key]]` in the type of the parameter at `p_index`: `source` is a struct type (`Foo`, `Other.Foo`), a
+// GDScript class (`MyClass`, or `self` for the current class), or a variable, constant or member of one of them (`foo`, `self.foo`),
+// and `key` an earlier parameter. A class is used like `StructFromClass[MyClass]`: its member variables are the keys. Stores the struct type in
+// `infer_value_source_type`, and returns the index of `key` (marked like `Infer` references, see `resolve_infer_parameter_reference()`).
+int GDScriptAnalyzer::resolve_infer_value_reference(GDScriptParser::FunctionNode *p_function, int p_index, GDScriptParser::TypeNode *p_type) {
+	static constexpr const char *expected = R"*("Infer[source[key]]" expects a struct or a class (value or type, or "self") indexed by a parameter, like "func foo(key: KeysOf[Foo], value: Infer[Foo[key]])")*";
+	p_type->infer_parameter_index = -2;
+	GDScriptParser::SubscriptNode *subscript = get_infer_value_subscript(p_type, expected);
+	if (subscript == nullptr) {
 		return -1;
 	}
 
@@ -1360,33 +1405,9 @@ int GDScriptAnalyzer::resolve_infer_value_reference(GDScriptParser::FunctionNode
 		}
 	}
 
-	// A type annotation doesn't access the value (like `TypeOf`): members can be used in static functions too.
-	// Names are reduced directly (like in `KeysOf`), so a type alias (`type Settings = Struct[...]`) gives its type
-	// instead of the "cannot be used as a value" error of `reduce_expression()`.
-	const bool previous_static_context = static_context;
-	static_context = false;
-	const int error_count = parser->errors.size();
-	if (subscript->base->type == GDScriptParser::Node::IDENTIFIER) {
-		reduce_identifier(static_cast<GDScriptParser::IdentifierNode *>(subscript->base), true);
-	} else if (subscript->base->type == GDScriptParser::Node::SUBSCRIPT) {
-		reduce_subscript(static_cast<GDScriptParser::SubscriptNode *>(subscript->base), true);
-	} else {
-		reduce_expression(subscript->base);
-	}
-	static_context = previous_static_context;
-	GDScriptParser::DataType source_type = subscript->base->type_constraint;
-	if (!source_type.is_set() || source_type.kind == GDScriptParser::DataType::UNRESOLVED || parser->errors.size() > error_count) {
-		return -1; // Error already reported (like an undeclared identifier, typed as `Variant`).
-	}
-	source_type = type_from_metatype(source_type);
 	GDScriptParser::ClassNode *source_class = nullptr;
-	if (source_type.kind == GDScriptParser::DataType::CLASS && source_type.class_type != nullptr) {
-		// `Infer[self[key]]`, `Infer[MyClass[key]]`: the member variables of the class.
-		source_class = source_type.class_type;
-		source_type = make_struct_type_from_class(source_type.class_type, subscript->base);
-	}
-	if (!source_type.is_struct_type()) {
-		push_error(vformat(R"(%s, but "%s" is "%s".)", expected, GDScriptParser::type_node_to_string(p_type).trim_prefix("Infer[").get_slice("[", 0), source_type.to_string()), subscript->base);
+	const GDScriptParser::DataType source_type = resolve_infer_value_source(p_type, subscript, expected, source_class);
+	if (!source_type.is_set()) {
 		return -1;
 	}
 	p_type->infer_value_source_type = source_type;
@@ -1422,21 +1443,32 @@ GDScriptParser::DataType GDScriptAnalyzer::resolve_infer_value_type(GDScriptPars
 		}
 	}
 	const int parameter_index = p_type->infer_parameter_index;
+	const Variant *argument_value = infer_substitution_values != nullptr ? infer_substitution_values->getptr(parameter_index) : nullptr;
+	const GDScriptParser::DataType *argument_type = infer_substitution_types != nullptr ? infer_substitution_types->getptr(parameter_index) : nullptr;
+	return get_struct_value_type_at_key(source_type, source_class, argument_value, argument_type, p_type, true);
+}
+
+// The type of the value of the struct `p_source_type` at a key given as `p_key_value` (if constant) or typed as `p_key_type`
+// (see `resolve_infer_value_type()` for the rules). A constant key that isn't in the struct is reported on `p_error_node` if
+// `p_report_missing_constant` (keys of a `List`/`KeysOf`/enum always are). `p_source_class` is the class the struct comes from, if any.
+GDScriptParser::DataType GDScriptAnalyzer::get_struct_value_type_at_key(const GDScriptParser::DataType &p_source_type, const GDScriptParser::ClassNode *p_source_class, const Variant *p_key_value, const GDScriptParser::DataType *p_key_type, const GDScriptParser::Node *p_error_node, bool p_report_missing_constant) {
+	GDScriptParser::DataType variant_type = GDScriptParser::DataType::get_variant_type();
+	variant_type.type_source = GDScriptParser::DataType::ANNOTATED_EXPLICIT;
+	const GDScriptParser::DataType &source_type = p_source_type;
+	const GDScriptParser::ClassNode *source_class = p_source_class;
 
 	Vector<Variant> keys;
 	String keys_name;
-	const Variant *argument_value = infer_substitution_values != nullptr ? infer_substitution_values->getptr(parameter_index) : nullptr;
-	const GDScriptParser::DataType *argument_type = infer_substitution_types != nullptr ? infer_substitution_types->getptr(parameter_index) : nullptr;
-	if (argument_value != nullptr && (argument_value->get_type() == Variant::STRING || argument_value->get_type() == Variant::STRING_NAME || argument_value->get_type() == Variant::INT)) {
-		keys.push_back(argument_value->get_type() == Variant::STRING_NAME ? Variant(argument_value->operator String()) : *argument_value);
-	} else if (argument_type != nullptr && argument_type->is_value_list_type()) {
-		keys = argument_type->value_list_values;
-		keys_name = argument_type->to_string();
-	} else if (argument_type != nullptr && argument_type->kind == GDScriptParser::DataType::ENUM && !argument_type->is_meta_type && source_type.has_int_struct_keys()) {
-		for (const KeyValue<StringName, int64_t> &E : argument_type->enum_values) {
+	if (p_key_value != nullptr && (p_key_value->get_type() == Variant::STRING || p_key_value->get_type() == Variant::STRING_NAME || p_key_value->get_type() == Variant::INT)) {
+		keys.push_back(p_key_value->get_type() == Variant::STRING_NAME ? Variant(p_key_value->operator String()) : *p_key_value);
+	} else if (p_key_type != nullptr && p_key_type->is_value_list_type()) {
+		keys = p_key_type->value_list_values;
+		keys_name = p_key_type->to_string();
+	} else if (p_key_type != nullptr && p_key_type->kind == GDScriptParser::DataType::ENUM && !p_key_type->is_meta_type && source_type.has_int_struct_keys()) {
+		for (const KeyValue<StringName, int64_t> &E : p_key_type->enum_values) {
 			keys.push_back(E.value);
 		}
-		keys_name = argument_type->to_string();
+		keys_name = p_key_type->to_string();
 	}
 	if (keys.is_empty()) {
 		return variant_type;
@@ -1447,9 +1479,11 @@ GDScriptParser::DataType GDScriptAnalyzer::resolve_infer_value_type(GDScriptPars
 		const int key_index = source_type.find_struct_key_value(keys[i]);
 		if (key_index < 0) {
 			if (keys_name.is_empty()) {
-				push_error(vformat(R"(Key %s does not exist in struct type "%s".)", keys[i].get_construct_string(), source_type.to_string()), p_type);
+				if (p_report_missing_constant) {
+					push_error(vformat(R"(Key %s does not exist in struct type "%s".)", keys[i].get_construct_string(), source_type.to_string()), p_error_node);
+				}
 			} else {
-				push_error(vformat(R"(Key %s of "%s" does not exist in struct type "%s".)", keys[i].get_construct_string(), keys_name, source_type.to_string()), p_type);
+				push_error(vformat(R"(Key %s of "%s" does not exist in struct type "%s".)", keys[i].get_construct_string(), keys_name, source_type.to_string()), p_error_node);
 			}
 			return variant_type;
 		}
@@ -1471,10 +1505,10 @@ GDScriptParser::DataType GDScriptAnalyzer::resolve_infer_value_type(GDScriptPars
 		// The value can be typed as a class from a script this one doesn't depend on (`var config: Config` in the source
 		// class): load its parser through the source class, like for the type of a member accessed on it (see
 		// `resolve_class_member()`), so members can be looked up on the value.
-		ensure_cached_external_parser_for_class(source_class, nullptr, "Trying to resolve Infer value type", p_type);
-		ensure_cached_external_parser_for_class(common_type.class_type, source_class, "Trying to resolve Infer value type", p_type);
+		ensure_cached_external_parser_for_class(source_class, nullptr, "Trying to resolve Infer value type", p_error_node);
+		ensure_cached_external_parser_for_class(common_type.class_type, source_class, "Trying to resolve Infer value type", p_error_node);
 		for (int i = 0; i < common_type.get_container_element_type_count(); ++i) {
-			ensure_cached_external_parser_for_class(common_type.get_container_element_type(i).class_type, source_class, "Trying to resolve Infer value type", p_type);
+			ensure_cached_external_parser_for_class(common_type.get_container_element_type(i).class_type, source_class, "Trying to resolve Infer value type", p_error_node);
 		}
 	}
 	return common_type;
@@ -1486,7 +1520,10 @@ void GDScriptAnalyzer::collect_infer_type_nodes(GDScriptParser::TypeNode *p_type
 		return;
 	}
 	if (p_type->is_infer || p_type->is_infer_value) {
-		r_nodes.push_back(p_type);
+		if (p_type->infer_struct_key == StringName()) {
+			// `Infer` with a key of its struct (`infer_struct_key`) is typed by struct literals, not by the arguments.
+			r_nodes.push_back(p_type);
+		}
 		return;
 	}
 	for (GDScriptParser::TypeNode *element : p_type->container_types) {
@@ -2289,6 +2326,27 @@ GDScriptParser::DataType GDScriptAnalyzer::resolve_datatype(GDScriptParser::Type
 			return_type.is_constant = false;
 			return_type.is_read_only = false;
 			result.set_callable_return_type(return_type);
+		}
+		p_type->resolved_type = result;
+		return result;
+	}
+
+	if ((p_type->is_infer || p_type->is_infer_value) && p_type->infer_struct_key != StringName()) {
+		// `Struct[{ key: ..., value: Infer[key] }]` / `Infer[Source[key]]`: a `Variant` that remembers the key, typed by each
+		// struct literal from the value it gives for `key` (see `resolve_struct_key_infer_type()`).
+		result.kind = GDScriptParser::DataType::VARIANT;
+		result.is_meta_type = true;
+		result.infer_struct_key = p_type->infer_struct_key;
+		if (p_type->is_infer_value) {
+			static constexpr const char *expected = R"*("Infer[Source[key]]" with a key of the struct expects a struct or a class (value or type, or "self") as "Source", like "Struct[{ name: KeysOf[Foo], value: Infer[Foo[name]] }]")*";
+			GDScriptParser::SubscriptNode *subscript = get_infer_value_subscript(p_type, expected);
+			GDScriptParser::ClassNode *source_class = nullptr;
+			const GDScriptParser::DataType source_type = subscript != nullptr ? resolve_infer_value_source(p_type, subscript, expected, source_class) : GDScriptParser::DataType();
+			if (!source_type.is_set()) {
+				result.infer_struct_key = StringName(); // Error already reported: a plain `Variant`.
+			} else {
+				result.infer_struct_source.push_back(source_type);
+			}
 		}
 		p_type->resolved_type = result;
 		return result;
@@ -5216,10 +5274,80 @@ void GDScriptAnalyzer::check_merge_objects_excess_keys(const GDScriptParser::Cal
 	}
 }
 
+// The value given for `p_key` in a struct literal, against the type of that key (`p_expected_type`). Constant values are
+// converted to it (setting `r_changed_constant_value` when the folded literal must be updated).
+void GDScriptAnalyzer::check_struct_literal_value(const StringName &p_key, GDScriptParser::ExpressionNode *p_value, const GDScriptParser::DataType &p_expected_type, bool &r_changed_constant_value) {
+	// Nested literals (structs, typed arrays and dictionaries).
+	update_literal_for_expected_type(p_value, p_expected_type);
+	if (p_value->is_constant && p_expected_type.is_hard_type() && (p_expected_type.is_value_list_type() || is_type_compatible(p_expected_type, p_value->type_constraint, true))) {
+		GDScriptParser::DataType before = p_value->type_constraint;
+		update_const_expression_builtin_type(p_value, p_expected_type, "assign");
+		r_changed_constant_value = r_changed_constant_value || before.builtin_type != p_value->type_constraint.builtin_type;
+	}
+
+	const GDScriptParser::DataType &actual_type = p_value->type_constraint;
+	if (p_expected_type.is_variant()) {
+		return;
+	}
+	if (!actual_type.is_set() || actual_type.has_no_type() || actual_type.is_variant() || !actual_type.is_hard_type()) {
+		mark_node_unsafe(p_value);
+		return;
+	}
+	if (!is_type_compatible(p_expected_type, actual_type, true, p_value)) {
+		String reason;
+		if (p_expected_type.is_struct_type() && actual_type.is_struct_type()) {
+			is_struct_compatible(p_expected_type, actual_type, &reason);
+			reason = " " + reason;
+		}
+		push_error(vformat(R"(Cannot assign a value of type "%s" to key "%s" of type "%s".%s)", actual_type.to_string(), p_key, p_expected_type.to_string(), reason), p_value);
+	} else if (is_struct_assignment_unsafe(p_expected_type, actual_type) || (p_expected_type.has_container_element_types() && !actual_type.has_container_element_types())) {
+		mark_node_unsafe(p_value);
+	}
+}
+
+// The type of a key of `p_struct_type` declared as `Infer[key]` / `Infer[Source[key]]` (`p_declared_type`, see
+// `GDScriptParser::DataType::infer_struct_key`) in a struct literal, from the value it gives for `key` (`p_key_value`, null if
+// not given):
+// - `Infer[key]`: the type of that value.
+// - `Infer[Source[key]]`: the type of `Source` at that key, like `Infer[Source[param]]` with the argument (see
+//   `resolve_infer_value_type()`): a constant key gives its type, a key typed as a `List`/`KeysOf` the type its keys share.
+// Anything else (like a key typed `String` that isn't constant) is `Variant`: the value isn't checked.
+GDScriptParser::DataType GDScriptAnalyzer::resolve_struct_key_infer_type(const GDScriptParser::DataType &p_struct_type, const GDScriptParser::DataType &p_declared_type, const GDScriptParser::ExpressionNode *p_key_value) {
+	GDScriptParser::DataType variant_type = GDScriptParser::DataType::get_variant_type();
+	variant_type.type_source = GDScriptParser::DataType::ANNOTATED_EXPLICIT;
+	if (p_key_value == nullptr) {
+		return variant_type;
+	}
+	const GDScriptParser::DataType &value_type = p_key_value->type_constraint;
+	if (p_declared_type.infer_struct_source.is_empty()) {
+		if (!value_type.is_set() || value_type.has_no_type() || value_type.is_variant() || !value_type.is_hard_type()) {
+			return variant_type;
+		}
+		GDScriptParser::DataType result = value_type;
+		result.type_source = GDScriptParser::DataType::ANNOTATED_EXPLICIT;
+		result.is_meta_type = false;
+		result.is_constant = false;
+		result.is_read_only = false;
+		return result;
+	}
+
+	const Variant *key_value = p_key_value->is_constant ? &p_key_value->reduced_value : nullptr;
+	// A constant that isn't one of the values of the key's own `List` type (like `KeysOf[Foo]`) is already reported.
+	bool report_missing = true;
+	const int key_index = p_struct_type.find_struct_key(p_declared_type.infer_struct_key);
+	if (key_value != nullptr && key_index >= 0 && p_struct_type.struct_key_types[key_index].is_value_list_type()) {
+		const Variant list_value = key_value->get_type() == Variant::STRING_NAME ? Variant(key_value->operator String()) : *key_value;
+		report_missing = GDScriptParser::DataType::value_list_has(p_struct_type.struct_key_types[key_index].value_list_values, list_value);
+	}
+	return get_struct_value_type_at_key(p_declared_type.infer_struct_source[0], nullptr, key_value, &value_type, p_key_value, report_missing);
+}
+
 // When a dictionary literal is used where a `Struct[...]` is expected, validate its keys and values against the struct shape.
 // Bare identifier keys (`{ name: "Bob" }`) are interpreted as key names, like in TypeScript.
 void GDScriptAnalyzer::update_struct_literal(GDScriptParser::DictionaryNode *p_dictionary, const GDScriptParser::DataType &p_struct_type) {
 	HashMap<StringName, GDScriptParser::ExpressionNode *> found_keys;
+	HashMap<StringName, GDScriptParser::ExpressionNode *> found_values;
+	LocalVector<Pair<StringName, GDScriptParser::ExpressionNode *>> infer_keys; // Keys typed `Infer[other_key]`.
 	bool changed_constant_value = false;
 
 	for (uint32_t i = 0; i < p_dictionary->elements.size(); i++) {
@@ -5292,33 +5420,20 @@ void GDScriptAnalyzer::update_struct_literal(GDScriptParser::DictionaryNode *p_d
 		}
 
 		const GDScriptParser::DataType &expected_type = p_struct_type.struct_key_types[key_index];
-
-		// Nested literals (structs, typed arrays and dictionaries).
-		update_literal_for_expected_type(value_node, expected_type);
-		if (value_node->is_constant && expected_type.is_hard_type() && (expected_type.is_value_list_type() || is_type_compatible(expected_type, value_node->type_constraint, true))) {
-			GDScriptParser::DataType before = value_node->type_constraint;
-			update_const_expression_builtin_type(value_node, expected_type, "assign");
-			changed_constant_value = changed_constant_value || before.builtin_type != value_node->type_constraint.builtin_type;
-		}
-
-		const GDScriptParser::DataType &actual_type = value_node->type_constraint;
-		if (expected_type.is_variant()) {
+		found_values[key] = value_node;
+		if (expected_type.infer_struct_key != StringName()) {
+			// `value: Infer[key]`: checked once the value for `key` is (whatever their order in the literal).
+			infer_keys.push_back(Pair<StringName, GDScriptParser::ExpressionNode *>(key, value_node));
 			continue;
 		}
-		if (!actual_type.is_set() || actual_type.has_no_type() || actual_type.is_variant() || !actual_type.is_hard_type()) {
-			mark_node_unsafe(value_node);
-			continue;
-		}
-		if (!is_type_compatible(expected_type, actual_type, true, value_node)) {
-			String reason;
-			if (expected_type.is_struct_type() && actual_type.is_struct_type()) {
-				is_struct_compatible(expected_type, actual_type, &reason);
-				reason = " " + reason;
-			}
-			push_error(vformat(R"(Cannot assign a value of type "%s" to key "%s" of type "%s".%s)", actual_type.to_string(), key, expected_type.to_string(), reason), value_node);
-		} else if (is_struct_assignment_unsafe(expected_type, actual_type) || (expected_type.has_container_element_types() && !actual_type.has_container_element_types())) {
-			mark_node_unsafe(value_node);
-		}
+		check_struct_literal_value(key, value_node, expected_type, changed_constant_value);
+	}
+
+	for (const Pair<StringName, GDScriptParser::ExpressionNode *> &infer_key : infer_keys) {
+		const GDScriptParser::DataType &declared_type = p_struct_type.struct_key_types[p_struct_type.find_struct_key(infer_key.first)];
+		GDScriptParser::ExpressionNode *const *source_value = found_values.getptr(declared_type.infer_struct_key);
+		const GDScriptParser::DataType expected_type = resolve_struct_key_infer_type(p_struct_type, declared_type, source_value != nullptr ? *source_value : nullptr);
+		check_struct_literal_value(infer_key.first, infer_key.second, expected_type, changed_constant_value);
 	}
 
 	for (int i = 0; i < p_struct_type.struct_keys.size(); i++) {

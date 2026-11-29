@@ -1,0 +1,2 @@
+GDTEST_PARSER_ERROR
+"Infer" in the type of key "value" can only refer to an earlier key, but "name" comes after it.

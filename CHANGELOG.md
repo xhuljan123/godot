@@ -629,6 +629,28 @@ func _ready():
 	text("GREETING") # Error: the default value doesn't fit "Struct[{ name: String }]" (missing required key "name").
 ```
 
+`Infer` in a struct key type can also refer to an earlier key of the same struct instead of a parameter: `value: Infer[key]` has the type of the value given for `key`, and `value: Infer[Source[key]]` the type of `Source` at that key (like `{ [K in keyof T]: { key: K, value: T[K] } }[keyof T]` in TypeScript). Each struct literal is checked with the value it gives for `key`, whatever the order of the keys, so the struct type works anywhere (parameters, variables, type aliases).
+
+- The key gives the type with the same rules as a parameter: a constant key gives the type at that key, a key typed as a `List`/`KeysOf` the type its keys share, anything else `Variant` (not checked).
+- `key` must come before the key it types, and `Infer` must be the whole type of the key (not nested, like `Array[Infer[key]]`). A name that isn't a key of the struct refers to a parameter, as usual.
+- Outside of struct literals (inside the function, or a value of another struct type), the key is a `Variant`.
+
+```gdscript
+type Settings = Struct[{ volume: float, title: String }]
+
+func set_setting(arg: Struct[{ name: KeysOf[Settings], value: Infer[Settings[name]] }]) -> void:
+	pass
+
+func echo(arg: Struct[{ first: Variant, second: Infer[first] }]) -> void:
+	pass
+
+func _ready():
+	set_setting({ name = "volume", value = 0.5 }) # OK: "value" is a float.
+	set_setting({ value = "Menu", name = "title" }) # OK: "value" is a String (any order).
+	set_setting({ name = "volume", value = "loud" }) # Error: "value" should be "float".
+	echo({ first = 1, second = "two" }) # Error: "second" should be "int".
+```
+
 #### self as a type
 
 `self` can be used as a type: it's the current class (like `this` types in TypeScript). It works wherever a type or a class is expected, so the generic types work on the class they're written in without repeating its name (or without a `class_name` at all):

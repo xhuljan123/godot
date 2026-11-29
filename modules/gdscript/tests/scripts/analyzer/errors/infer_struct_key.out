@@ -1,0 +1,8 @@
+GDTEST_ANALYZER_ERROR
+>> ERROR at line 12: "Infer[Source[key]]" with a key of the struct expects a struct or a class (value or type, or "self") as "Source", like "Struct[{ name: KeysOf[Foo], value: Infer[Foo[name]] }]", but "TAU" is "float".
+>> ERROR at line 16: Cannot assign a value of type "String" to key "value" of type "float".
+>> ERROR at line 17: Cannot assign a value of type "float" to key "value" of type "String".
+>> ERROR at line 18: Cannot assign "speed" as "List["volume", "title"]". Expected one of: "volume", "title".
+>> ERROR at line 19: Cannot assign a value of type "String" to key "second" of type "int".
+>> ERROR at line 20: Key "speed" does not exist in struct type "Settings".
+>> ERROR at line 21: Cannot assign a value of type "int" to key "value" of type "String".

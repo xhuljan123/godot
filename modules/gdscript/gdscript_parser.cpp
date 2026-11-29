@@ -3984,6 +3984,46 @@ bool GDScriptParser::is_struct_key_on_next_line() const {
 	return current.type == GDScriptTokenizer::Token::IDENTIFIER || current.type == GDScriptTokenizer::Token::PERIOD_PERIOD_PERIOD || (current.type == GDScriptTokenizer::Token::LITERAL && (current.literal.get_type() == Variant::STRING || current.literal.get_type() == Variant::STRING_NAME));
 }
 
+// `Infer[key]` / `Infer[Source[key]]` in the type of the struct key `p_field` (at `p_field_index`), where `key` is a key of the
+// same struct (`p_keys`, by position): marks it (`infer_struct_key`), so it's typed from the value given for `key` in each struct
+// literal instead of from a parameter. `key` must come before `p_field`, and `Infer` must be the whole type of the key
+// (`p_is_key_type`). A name that isn't a key of the struct is left for the analyzer (a parameter, like in `Infer[param]`).
+// A nested struct type marks its own keys.
+void GDScriptParser::mark_struct_key_infer(const TypeNode::StructField &p_field, int p_field_index, const HashMap<StringName, int> &p_keys, TypeNode *p_type, bool p_is_key_type) {
+	if (p_type == nullptr || p_type->is_struct) {
+		return;
+	}
+	if (p_type->is_infer || p_type->is_infer_value) {
+		IdentifierNode *name_node = nullptr;
+		if (p_type->is_infer && p_type->infer_expression != nullptr && p_type->infer_expression->type == Node::IDENTIFIER) {
+			name_node = static_cast<IdentifierNode *>(p_type->infer_expression);
+		} else if (p_type->is_infer_value && p_type->infer_value_expression != nullptr && p_type->infer_value_expression->type == Node::SUBSCRIPT) {
+			const SubscriptNode *subscript = static_cast<const SubscriptNode *>(p_type->infer_value_expression);
+			if (!subscript->is_attribute && subscript->index != nullptr && subscript->index->type == Node::IDENTIFIER) {
+				name_node = static_cast<IdentifierNode *>(subscript->index);
+			}
+		}
+		const int *key_index = name_node != nullptr ? p_keys.getptr(name_node->name) : nullptr;
+		if (key_index == nullptr) {
+			return;
+		}
+		// Marked even when invalid, so the analyzer doesn't also report it as a missing parameter.
+		p_type->infer_struct_key = name_node->name;
+		if (!p_is_key_type) {
+			push_error(vformat(R"*("Infer" with the key "%s" of the struct can only be the whole type of a key, like "Struct[{ key: String, value: Infer[key] }]".)*", name_node->name), name_node);
+		} else if (*key_index == p_field_index) {
+			push_error(vformat(R"("Infer" in the type of key "%s" cannot refer to the key itself. Use an earlier key.)", p_field.name), name_node);
+		} else if (*key_index > p_field_index) {
+			push_error(vformat(R"("Infer" in the type of key "%s" can only refer to an earlier key, but "%s" comes after it.)", p_field.name, name_node->name), name_node);
+		}
+		return;
+	}
+	for (TypeNode *element : p_type->container_types) {
+		mark_struct_key_infer(p_field, p_field_index, p_keys, element, false);
+	}
+	mark_struct_key_infer(p_field, p_field_index, p_keys, p_type->callable_return_type, false);
+}
+
 GDScriptParser::TypeNode *GDScriptParser::parse_type(bool p_allow_void) {
 	TypeNode *type = alloc_node<TypeNode>();
 	reset_extents(type, current);
@@ -4357,6 +4397,14 @@ GDScriptParser::TypeNode *GDScriptParser::parse_type(bool p_allow_void) {
 				}
 			}
 			consume(GDScriptTokenizer::Token::BRACE_CLOSE, R"(Expected closing "}" after struct type keys.)");
+			// `value: Infer[key]` / `value: Infer[Source[key]]` with `key` an earlier key of this struct: typed from the value
+			// given for `key` in each struct literal (see `GDScriptAnalyzer::resolve_struct_key_infer_type()`).
+			for (uint32_t i = 0; i < type->struct_fields.size(); i++) {
+				const TypeNode::StructField &field = type->struct_fields[i];
+				if (!field.is_spread) {
+					mark_struct_key_infer(field, (int)i, declared_keys, field.type, true);
+				}
+			}
 			pop_multiline();
 			consume(GDScriptTokenizer::Token::BRACKET_CLOSE, R"(Expected closing "]" after struct type.)");
 			complete_extents(type);
@@ -5996,6 +6044,12 @@ String GDScriptParser::get_infer_parameter_type_string(const FunctionNode *p_fun
 String GDScriptParser::DataType::to_string_expanded() const {
 	if (is_infer_return_type()) {
 		return vformat("Infer[%s]", infer_parameter_name);
+	}
+	if (infer_struct_key != StringName()) {
+		if (infer_struct_source.is_empty()) {
+			return vformat("Infer[%s]", infer_struct_key);
+		}
+		return vformat("Infer[%s[%s]]", infer_struct_source[0].to_string(), infer_struct_key);
 	}
 	if (is_value_list_type()) {
 		return vformat("List[%s]", get_value_list_text());

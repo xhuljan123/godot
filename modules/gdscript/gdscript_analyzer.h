@@ -100,8 +100,12 @@ class GDScriptAnalyzer {
 	GDScriptParser::DataType resolve_infer_return_type(GDScriptParser::FunctionNode *p_function);
 	int resolve_infer_parameter_reference(GDScriptParser::FunctionNode *p_function, int p_index, GDScriptParser::TypeNode *p_type);
 	int find_earlier_infer_parameter(GDScriptParser::FunctionNode *p_function, int p_index, GDScriptParser::ExpressionNode *p_argument, const char *p_type_name);
+	GDScriptParser::SubscriptNode *get_infer_value_subscript(GDScriptParser::TypeNode *p_type, const char *p_expected);
+	GDScriptParser::DataType resolve_infer_value_source(GDScriptParser::TypeNode *p_type, GDScriptParser::SubscriptNode *p_subscript, const char *p_expected, GDScriptParser::ClassNode *&r_class);
 	int resolve_infer_value_reference(GDScriptParser::FunctionNode *p_function, int p_index, GDScriptParser::TypeNode *p_type);
 	GDScriptParser::DataType resolve_infer_value_type(GDScriptParser::TypeNode *p_type);
+	GDScriptParser::DataType get_struct_value_type_at_key(const GDScriptParser::DataType &p_source_type, const GDScriptParser::ClassNode *p_source_class, const Variant *p_key_value, const GDScriptParser::DataType *p_key_type, const GDScriptParser::Node *p_error_node, bool p_report_missing_constant);
+	GDScriptParser::DataType resolve_struct_key_infer_type(const GDScriptParser::DataType &p_struct_type, const GDScriptParser::DataType &p_declared_type, const GDScriptParser::ExpressionNode *p_key_value);
 	void resolve_infer_parameter_types(GDScriptParser::FunctionNode *p_function, int p_index);
 	static void collect_infer_type_nodes(GDScriptParser::TypeNode *p_type, LocalVector<GDScriptParser::TypeNode *> &r_nodes);
 	void resolve_infer_parameter_template_type(GDScriptParser::FunctionNode *p_function, int p_index, const LocalVector<GDScriptParser::TypeNode *> &p_infer_nodes);
@@ -215,6 +219,7 @@ class GDScriptAnalyzer {
 	void update_array_literal_element_type(GDScriptParser::ArrayNode *p_array, const GDScriptParser::DataType &p_element_type);
 	void update_dictionary_literal_element_type(GDScriptParser::DictionaryNode *p_dictionary, const GDScriptParser::DataType &p_key_element_type, const GDScriptParser::DataType &p_value_element_type);
 	void update_struct_literal(GDScriptParser::DictionaryNode *p_dictionary, const GDScriptParser::DataType &p_struct_type);
+	void check_struct_literal_value(const StringName &p_key, GDScriptParser::ExpressionNode *p_value, const GDScriptParser::DataType &p_expected_type, bool &r_changed_constant_value);
 	void update_literal_for_expected_type(GDScriptParser::ExpressionNode *p_expression, const GDScriptParser::DataType &p_expected_type);
 	static bool is_value_list_compatible(const GDScriptParser::DataType &p_target, const GDScriptParser::DataType &p_source, String *r_reason = nullptr);
 	static bool is_struct_compatible(const GDScriptParser::DataType &p_target, const GDScriptParser::DataType &p_source, String *r_reason = nullptr);

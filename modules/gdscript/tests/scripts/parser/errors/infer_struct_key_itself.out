@@ -1,0 +1,2 @@
+GDTEST_PARSER_ERROR
+"Infer" in the type of key "value" cannot refer to the key itself. Use an earlier key.

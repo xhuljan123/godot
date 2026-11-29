@@ -1,0 +1,12 @@
+GDTEST_OK
+volume = 0.5
+title = Menu
+volume = 1.0
+tags = ["a", "b"]
+2
+b
+speed = 3
+label = slow
+title = Any
+volume = 0.25
+{ &"name": "title", &"value": "Game" }

@@ -1,0 +1,2 @@
+GDTEST_PARSER_ERROR
+"Infer" with the key "name" of the struct can only be the whole type of a key, like "Struct[{ key: String, value: Infer[key] }]".
