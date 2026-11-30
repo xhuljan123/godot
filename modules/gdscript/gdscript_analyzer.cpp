@@ -1506,10 +1506,7 @@ GDScriptParser::DataType GDScriptAnalyzer::get_struct_value_type_at_key(const GD
 		// class): load its parser through the source class, like for the type of a member accessed on it (see
 		// `resolve_class_member()`), so members can be looked up on the value.
 		ensure_cached_external_parser_for_class(source_class, nullptr, "Trying to resolve Infer value type", p_error_node);
-		ensure_cached_external_parser_for_class(common_type.class_type, source_class, "Trying to resolve Infer value type", p_error_node);
-		for (int i = 0; i < common_type.get_container_element_type_count(); ++i) {
-			ensure_cached_external_parser_for_class(common_type.get_container_element_type(i).class_type, source_class, "Trying to resolve Infer value type", p_error_node);
-		}
+		ensure_cached_external_parsers_for_type(common_type, source_class, "Trying to resolve Infer value type", p_error_node);
 	}
 	return common_type;
 }
@@ -2987,11 +2984,7 @@ void GDScriptAnalyzer::resolve_class_member(GDScriptParser::ClassNode *p_class, 
 
 	Ref<GDScriptParserRef> parser_ref = ensure_cached_external_parser_for_class(p_class, nullptr, "Trying to resolve class member", p_source);
 	Finally finally([&]() {
-		ensure_cached_external_parser_for_class(member.get_datatype().class_type, p_class, "Trying to resolve datatype of class member", p_source);
-		GDScriptParser::DataType member_type = member.get_datatype();
-		for (int i = 0; i < member_type.get_container_element_type_count(); ++i) {
-			ensure_cached_external_parser_for_class(member_type.get_container_element_type(i).class_type, p_class, "Trying to resolve datatype of class member", p_source);
-		}
+		ensure_cached_external_parsers_for_type(member.get_datatype(), p_class, "Trying to resolve datatype of class member", p_source);
 	});
 
 	if (member.get_datatype().is_resolving()) {
@@ -7733,6 +7726,29 @@ Ref<GDScriptParserRef> GDScriptAnalyzer::ensure_cached_external_parser_for_class
 
 	external_class_parser_cache.insert(p_class, parser_ref);
 	return parser_ref;
+}
+
+// `ensure_cached_external_parser_for_class()` for every class `p_type` refers to: its own class, its container element
+// types, its struct key types (`Struct[{ players: Dictionary[int, Player] }]`) and its typed callable signature, nested
+// ones included. A script reading a value of that type through `p_from_class` (a member of it, or an `Infer` result)
+// may not depend on those classes itself, but must be able to look up their members.
+void GDScriptAnalyzer::ensure_cached_external_parsers_for_type(const GDScriptParser::DataType &p_type, const GDScriptParser::ClassNode *p_from_class, const char *p_context, const GDScriptParser::Node *p_source, int p_depth) {
+	if (p_depth > 32) {
+		return; // Recursive types are resolved lazily; nothing deeper can be new.
+	}
+	ensure_cached_external_parser_for_class(p_type.class_type, p_from_class, p_context, p_source);
+	for (const GDScriptParser::DataType &element_type : p_type.container_element_types) {
+		ensure_cached_external_parsers_for_type(element_type, p_from_class, p_context, p_source, p_depth + 1);
+	}
+	for (const GDScriptParser::DataType &key_type : p_type.struct_key_types) {
+		ensure_cached_external_parsers_for_type(key_type, p_from_class, p_context, p_source, p_depth + 1);
+	}
+	for (const GDScriptParser::DataType &arg_type : p_type.callable_arg_types) {
+		ensure_cached_external_parsers_for_type(arg_type, p_from_class, p_context, p_source, p_depth + 1);
+	}
+	for (const GDScriptParser::DataType &return_type : p_type.callable_return_type) {
+		ensure_cached_external_parsers_for_type(return_type, p_from_class, p_context, p_source, p_depth + 1);
+	}
 }
 
 Ref<GDScriptParserRef> GDScriptAnalyzer::find_cached_external_parser_for_class(const GDScriptParser::ClassNode *p_class, const Ref<GDScriptParserRef> &p_dependant_parser) {

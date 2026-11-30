@@ -95,6 +95,7 @@ func _ready():
 - Default values must be constant expressions. Array and dictionary defaults are copied on each read.
 - Function arguments of a struct type are also checked at runtime, with an error that names the wrong key.
 - Struct types can be used anywhere a type is expected: variables, arguments, return types, `Array[Struct[...]]`, `Dictionary[String, Struct[...]]`.
+- A key can be typed as a class from another script (`connected: Dictionary[int, PlayerState]`), and that class's members can be used through the key (`state.status.connected[id].name`) from scripts that don't reference the class themselves.
 
 #### Type aliases: `type Name = ...`
 
