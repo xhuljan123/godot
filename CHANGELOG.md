@@ -827,6 +827,7 @@ The result is a [`BoundCallable`](#boundcallable): it can only be called with `c
 
 - A dictionary literal is typed as a struct inferred from it: nested dictionaries become nested structs, and arrays whose elements share a type become typed arrays.
 - A lambda (or a function name) is typed as its full signature, `Callable[Args][Return]`. Untyped parameters with a default value are typed as the default value. Without a return type annotation, the return type is inferred from the `return` statements (their common type, or `Variant` if they differ), and there is none if the function doesn't return a value.
+- A value that can be `null` only because it's an optional struct key or an optional chain is typed as its value when it isn't `null` (`inferType(hooks?.on_hit)` with `on_hit?: Callable[int][int]` is a `Callable[int][int]`).
 
 ```gdscript
 var player := inferType({ name: "Bob", hp: 10, tags: ["fast"] })
@@ -874,7 +875,7 @@ var bar: Foo = mergeObjects({}, {
 
 #### parseOptional
 
-`parseOptional(value, default_value)` returns `value`, or `default_value` if `value` is `null`. With an optional struct key, the result is typed as the key's declared type, and `default_value` must match it. This also works through optional keys and optional chains, where any missing link gives `null`: `var id := parseOptional(foo.payload?.id, 0)` is an `int` with `payload?: Struct[{ id: int }]`.
+`parseOptional(value, default_value)` returns `value`, or `default_value` if `value` is `null`. With an optional struct key, the result is typed as the key's declared type, and `default_value` must match it. This also works through optional keys and optional chains, where any missing link gives `null`: `var id := parseOptional(foo.payload?.id, 0)` is an `int` with `payload?: Struct[{ id: int }]`. Any other optional chain works the same way, since its type is only weak because the chain can give `null`: `var count := parseOptional(counts?.[id], 0)` is an `int` with `counts: Dictionary[int, int]`.
 
 ```gdscript
 var foo: Struct[{ bar?: int }] = {}

@@ -5591,9 +5591,10 @@ GDScriptParser::DataType GDScriptAnalyzer::reduce_infer_type_call(GDScriptParser
 		// Validates the literal against the inferred type and turns bare identifier keys into key names.
 		update_struct_literal(dictionary, infer_struct_type_from_literal(dictionary));
 		result = dictionary->type_constraint;
-	} else if (argument->type_constraint.is_struct_type()) {
-		result = argument->type_constraint;
-	} else if (argument->type == GDScriptParser::Node::LAMBDA || (argument->type_constraint.is_typed_callable_type() && argument->type_constraint.is_hard_type())) {
+	} else if (const GDScriptParser::DataType argument_type = get_non_null_type(argument); argument_type.is_struct_type()) {
+		// An optional struct key or an optional chain (`inferType(data?.on_hit)`) is typed as its value when it isn't `null`.
+		result = argument_type;
+	} else if (argument->type == GDScriptParser::Node::LAMBDA || (argument_type.is_typed_callable_type() && argument_type.is_hard_type())) {
 		// `inferType(func(a: int): return 1)`: the full signature of the function, `Callable[int][int]`.
 		const GDScriptParser::DataType function_type = infer_function_type(argument);
 		if (!function_type.is_set()) {
@@ -5601,7 +5602,7 @@ GDScriptParser::DataType GDScriptAnalyzer::reduce_infer_type_call(GDScriptParser
 		}
 		result = function_type;
 	} else {
-		push_error(vformat(R"*(Cannot infer a type for "inferType()": expected a dictionary literal, a struct value or a function, but got "%s".)*", argument->type_constraint.to_string_strict()), argument);
+		push_error(vformat(R"*(Cannot infer a type for "inferType()": expected a dictionary literal, a struct value or a function, but got "%s".)*", argument_type.to_string_strict()), argument);
 		return result;
 	}
 
@@ -5855,13 +5856,52 @@ bool GDScriptAnalyzer::is_struct_read_only_nullable(const GDScriptParser::Expres
 	if (p_expression == nullptr) {
 		return false;
 	}
-	if (p_expression->type_constraint.is_hard_type()) {
+	if (p_expression->type_constraint.is_hard_type() || p_expression->optional_chain_type_source != GDScriptParser::DataType::UNDETECTED) {
 		return true;
 	}
 	if (get_struct_key_index(p_expression) < 0) {
 		return false;
 	}
 	return is_struct_read_only_nullable(static_cast<const GDScriptParser::SubscriptNode *>(p_expression)->base);
+}
+
+// The type of `p_expression` when it isn't `null`. Some reads have a weak type only because they can give `null`:
+// - An optional struct key (`data.key` with `key?: int`), also through optional keys and optional chains
+//   (`data.payload?.id` with `payload?: Struct[...]`): the declared key type (see `is_struct_read_only_nullable()`).
+// - An optional chain (`dict?.[key]` with `dict: Dictionary[int, int]`, `node?.get_child_count()`): the type it had
+//   before being made weak (see `weaken_optional_chain_type()`).
+// For those, returns that type as a hard type and sets `r_can_be_null`. Otherwise, returns the type of `p_expression` as is.
+GDScriptParser::DataType GDScriptAnalyzer::get_non_null_type(const GDScriptParser::ExpressionNode *p_expression, bool *r_can_be_null) {
+	if (r_can_be_null) {
+		*r_can_be_null = false;
+	}
+	GDScriptParser::DataType type = p_expression->type_constraint;
+	if (type.is_meta_type) {
+		return type;
+	}
+
+	const int key_index = get_struct_key_index(p_expression);
+	if (key_index >= 0) {
+		const GDScriptParser::ExpressionNode *base = static_cast<const GDScriptParser::SubscriptNode *>(p_expression)->base;
+		const GDScriptParser::DataType &struct_type = base->type_constraint;
+		const bool can_be_null = struct_type.struct_key_optional[key_index] || !type.is_hard_type();
+		if (can_be_null && is_struct_read_only_nullable(base)) {
+			if (r_can_be_null) {
+				*r_can_be_null = true;
+			}
+			type = struct_type.struct_key_types[key_index];
+			type.type_source = GDScriptParser::DataType::ANNOTATED_EXPLICIT;
+			return type;
+		}
+	}
+
+	if (p_expression->optional_chain_type_source != GDScriptParser::DataType::UNDETECTED && !type.is_hard_type()) {
+		if (r_can_be_null) {
+			*r_can_be_null = true;
+		}
+		type.type_source = p_expression->optional_chain_type_source;
+	}
+	return type;
 }
 
 // A `load_file()` call (the global function, not a method with the same name).
@@ -5880,6 +5920,8 @@ bool GDScriptAnalyzer::is_load_file_call(const GDScriptParser::CallNode *p_call)
 //   so the call has the key's type as a hard type (`var count := parseOptional(data.count, 0)` is an `int`).
 //   Same through optional keys and optional chains (`parseOptional(data.payload?.id, 0)` with `payload?: Struct[...]`):
 //   any missing link gives `null` too (see `is_struct_read_only_nullable()`).
+// - Same for any other optional chain (`parseOptional(counts?.[id], 0)` with `counts: Dictionary[int, int]` is an `int`):
+//   its type is only weak because the chain can give `null` (see `get_non_null_type()`).
 // With two constants, the call is evaluated during analysis.
 GDScriptParser::DataType GDScriptAnalyzer::reduce_parse_optional_call(GDScriptParser::CallNode *p_call) {
 	static const StringName function_name = SNAME("parseOptional");
@@ -5899,27 +5941,15 @@ GDScriptParser::DataType GDScriptAnalyzer::reduce_parse_optional_call(GDScriptPa
 		return GDScriptParser::DataType::get_variant_type();
 	}
 
-	GDScriptParser::DataType value_type = value->type_constraint;
-	if (value_type.is_meta_type) {
-		push_error(vformat(R"*(Invalid argument for "%s()" function: argument 1 should be a value but is the type "%s".)*", function_name, value_type.to_string()), value);
+	if (value->type_constraint.is_meta_type) {
+		push_error(vformat(R"*(Invalid argument for "%s()" function: argument 1 should be a value but is the type "%s".)*", function_name, value->type_constraint.to_string()), value);
 		return GDScriptParser::DataType::get_variant_type();
 	}
 
-	// Optional struct key (or a key read through optional keys and optional chains): use the declared key type instead of
-	// the weak read type (see `get_struct_key_read_type()` and `weaken_optional_chain_type()`), since it's only weak
-	// because it can be `null`.
+	// An optional struct key or an optional chain: use the type it has when it isn't `null` instead of the weak read type,
+	// since `null` is the case `default_value` covers.
 	bool value_is_optional_key = false;
-	const int key_index = get_struct_key_index(value);
-	if (key_index >= 0) {
-		const GDScriptParser::ExpressionNode *base = static_cast<GDScriptParser::SubscriptNode *>(value)->base;
-		const GDScriptParser::DataType &struct_type = base->type_constraint;
-		const bool can_be_null = struct_type.struct_key_optional[key_index] || !value_type.is_hard_type();
-		if (can_be_null && is_struct_read_only_nullable(base)) {
-			value_is_optional_key = true;
-			value_type = struct_type.struct_key_types[key_index];
-			value_type.type_source = GDScriptParser::DataType::ANNOTATED_EXPLICIT;
-		}
-	}
+	GDScriptParser::DataType value_type = get_non_null_type(value, &value_is_optional_key);
 
 	const bool value_is_null = value->is_constant && value->reduced_value.get_type() == Variant::NIL;
 	const bool value_is_object = value_type.kind == GDScriptParser::DataType::NATIVE || value_type.kind == GDScriptParser::DataType::SCRIPT || value_type.kind == GDScriptParser::DataType::CLASS || (value_type.kind == GDScriptParser::DataType::BUILTIN && value_type.builtin_type == Variant::OBJECT);
@@ -9004,6 +9034,7 @@ void GDScriptAnalyzer::weaken_optional_chain_type(GDScriptParser::ExpressionNode
 	if (p_expression->is_constant || !type.is_set() || !type.is_hard_type() || type.kind != GDScriptParser::DataType::BUILTIN || type.builtin_type == Variant::NIL) {
 		return;
 	}
+	p_expression->optional_chain_type_source = type.type_source;
 	type.type_source = GDScriptParser::DataType::INFERRED;
 }
 

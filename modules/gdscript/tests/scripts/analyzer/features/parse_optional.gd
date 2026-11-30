@@ -60,3 +60,14 @@ func test():
 	print(parseOptional(nested.payload?.id, 0))
 	var tags := parseOptional(nested.payload?.tags, [])
 	print(tags.size(), " ", tags.get_typed_builtin() == TYPE_STRING)
+
+	# Any other optional chain: it's only weak because it can give `null`, so the type it has otherwise is used.
+	var counts: Dictionary[int, int] = { 1: 4 }
+	var chained_count := parseOptional(counts?.[1], 0)
+	print(chained_count, " ", typeof(chained_count) == TYPE_INT)
+	var no_counts: Dictionary[int, int]
+	var missing_count := parseOptional(no_counts?.[2], 0)
+	print(missing_count, " ", typeof(missing_count) == TYPE_INT)
+	var names: Array[String] = ["a"]
+	var first_name := parseOptional(names?.[0], "none")
+	print(first_name, " ", typeof(first_name) == TYPE_STRING)

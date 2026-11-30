@@ -462,10 +462,11 @@ struct GDScriptUtilityFunctionsDefinitions {
 
 	// Identity at runtime. The analyzer gives the call a struct type inferred from the dictionary literal passed to it,
 	// or the full signature of a function (see `GDScriptAnalyzer::reduce_infer_type_call()`).
+	// `null` is passed through too: an optional struct key or an optional chain can be `null`.
 	static inline void inferType(Variant *r_ret, const Variant **p_args, int p_arg_count, Callable::CallError &r_error) {
 		DEBUG_VALIDATE_ARG_COUNT(1, 1);
 #ifdef DEBUG_ENABLED
-		if (p_args[0]->get_type() != Variant::DICTIONARY && p_args[0]->get_type() != Variant::CALLABLE) {
+		if (p_args[0]->get_type() != Variant::DICTIONARY && p_args[0]->get_type() != Variant::CALLABLE && p_args[0]->get_type() != Variant::NIL) {
 			*r_ret = vformat(R"(Argument "value" must be a Dictionary or a Callable, but is "%s".)", Variant::get_type_name(p_args[0]->get_type()));
 			r_error.error = Callable::CallError::CALL_ERROR_INVALID_ARGUMENT;
 			r_error.argument = 0;

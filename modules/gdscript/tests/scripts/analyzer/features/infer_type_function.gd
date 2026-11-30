@@ -35,3 +35,13 @@ func test():
 
 	var player := inferType({ name: "Bob" })
 	print(player.name)
+
+	# An optional struct key or an optional chain is typed as its value when it isn't `null`.
+	var hooks: Struct[{ on_hit?: Callable[int][int] }] = { on_hit = func(a: int) -> int: return a * 3 }
+	var on_hit := inferType(hooks?.on_hit)
+	print(on_hit.call(2))
+	var by_id: Dictionary[int, Callable[int][int]] = { 1: func(a: int) -> int: return a + 1 }
+	var by_id_hook := inferType(by_id?.[1])
+	print(by_id_hook.call(2))
+	var no_hooks: Struct[{ on_hit?: Callable[int][int] }] = {}
+	print(inferType(no_hooks?.on_hit))

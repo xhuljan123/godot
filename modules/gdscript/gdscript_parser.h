@@ -647,6 +647,9 @@ public:
 		// Outermost node of an attribute/subscript/call chain that contains an optional link (`a?.b.c()`).
 		// If an optional link finds `null`, the rest of the chain is skipped and the whole chain is `null`.
 		bool is_optional_chain_root = false;
+		// Set when the chain's hard type was made weak only because the chain can be `null` (see `weaken_optional_chain_type()`):
+		// the type source it had before, so `parseOptional()` and `inferType()` can use the non-null type.
+		DataType::TypeSource optional_chain_type_source = DataType::UNDETECTED;
 
 		DataType type_constraint;
 
