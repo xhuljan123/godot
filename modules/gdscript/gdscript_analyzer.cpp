@@ -1517,8 +1517,9 @@ void GDScriptAnalyzer::collect_infer_type_nodes(GDScriptParser::TypeNode *p_type
 		return;
 	}
 	if (p_type->is_infer || p_type->is_infer_value) {
-		if (p_type->infer_struct_key == StringName()) {
-			// `Infer` with a key of its struct (`infer_struct_key`) is typed by struct literals, not by the arguments.
+		if (p_type->infer_struct_key == StringName() && p_type->infer_callable_arg_index < 0) {
+			// `Infer` with a key of its struct (`infer_struct_key`) is typed by struct literals, and `Infer[argN]` in a
+			// `Callable[...]` type (`infer_callable_arg_index`) by the arguments of each `call()`, not by the arguments.
 			r_nodes.push_back(p_type);
 		}
 		return;
@@ -2071,6 +2072,7 @@ GDScriptParser::DataType GDScriptAnalyzer::infer_function_type(GDScriptParser::E
 		}
 		parameter_type.is_constant = false;
 		parameter_type.is_read_only = false;
+		set_callable_arg_infer_from_parameter(parameter_type, parameter);
 		result.callable_arg_types.push_back(parameter_type);
 		if (parameter->initializer != nullptr) {
 			result.callable_default_arg_count++;
@@ -2347,6 +2349,16 @@ GDScriptParser::DataType GDScriptAnalyzer::resolve_datatype(GDScriptParser::Type
 		}
 		p_type->resolved_type = result;
 		return result;
+	}
+
+	if (p_type->is_infer && p_type->infer_callable_arg_index >= 0) {
+		// `Callable[int, Infer[arg1]]`: a `Variant` here; the `Callable[...]` type records which argument it refers to
+		// (the parser reports invalid references).
+		GDScriptParser::DataType variant_type;
+		variant_type.kind = GDScriptParser::DataType::VARIANT;
+		variant_type.type_source = GDScriptParser::DataType::ANNOTATED_EXPLICIT;
+		variant_type.is_meta_type = true;
+		return variant_type;
 	}
 
 	if (p_type->is_infer) {
@@ -2731,6 +2743,11 @@ GDScriptParser::DataType GDScriptAnalyzer::resolve_datatype(GDScriptParser::Type
 					GDScriptParser::DataType argument_type = type_from_metatype(resolve_datatype(argument_type_node));
 					argument_type.is_constant = false;
 					argument_type.is_read_only = false;
+					if (argument_type_node != nullptr && argument_type_node->is_infer && argument_type_node->infer_callable_arg_index >= 0 && argument_type_node->infer_callable_arg_index < result.callable_arg_types.size()) {
+						// `Callable[int, Infer[arg1]]`: each `call()` types it from the argument passed for `arg1`
+						// (see `apply_infer_parameter_types()`), like `Infer[param]` in a function.
+						set_callable_arg_infer(argument_type, argument_type_node->infer_callable_arg_index);
+					}
 					result.callable_arg_types.push_back(argument_type);
 				}
 				if (p_type->callable_return_type != nullptr) {
@@ -6005,6 +6022,44 @@ GDScriptParser::DataType GDScriptAnalyzer::reduce_parse_optional_call(GDScriptPa
 	return result;
 }
 
+// `Callable[int, Infer[arg1]]` (or a function with `b: Infer[a]`): makes `r_type` (an argument type) a `Variant` that each
+// `call()` types from the argument passed at `p_index` (see `apply_infer_parameter_types()`). Shown as `Infer[arg<p_index + 1>]`.
+void GDScriptAnalyzer::set_callable_arg_infer(GDScriptParser::DataType &r_type, int p_index) {
+	r_type = GDScriptParser::DataType::get_variant_type();
+	r_type.type_source = GDScriptParser::DataType::ANNOTATED_EXPLICIT;
+	r_type.infer_parameter_index = p_index;
+	r_type.infer_parameter_name = vformat("arg%d", p_index + 1);
+}
+
+// The argument type of a function parameter declared with `Infer` (`b: Infer[a]`, `b: Array[Infer[a]]`, `value: Infer[Foo[key]]`) in
+// the signature of the function as a callable (`inferType(func(a, b: Infer[a]): ...)` is a `Callable[Variant, Infer[arg1]]`): each
+// `call()` types it from the arguments, like a call to the function (see `apply_infer_parameter_types()`).
+void GDScriptAnalyzer::set_callable_arg_infer_from_parameter(GDScriptParser::DataType &r_type, const GDScriptParser::ParameterNode *p_parameter) {
+	if (p_parameter->infer_parameter_index >= 0) {
+		set_callable_arg_infer(r_type, p_parameter->infer_parameter_index);
+		return;
+	}
+	if (!p_parameter->infer_element_parameter_indices.is_empty()) {
+		r_type = p_parameter->infer_call_site_type; // With the declared element types (see `ParameterNode::infer_call_site_type`).
+		r_type.is_constant = false;
+		r_type.is_read_only = false;
+		r_type.infer_element_parameter_indices = p_parameter->infer_element_parameter_indices;
+	}
+	if (p_parameter->infer_template != nullptr) {
+		r_type.infer_template_parameter = p_parameter; // Resolved again with the arguments of each call.
+	}
+}
+
+// Type of the argument at `p_index` of a typed callable, with `Infer[argN]` replaced by the type of the argument it refers to
+// (itself possibly `Infer[...]`, followed to the first argument that isn't).
+const GDScriptParser::DataType &GDScriptAnalyzer::get_callable_arg_type(const GDScriptParser::DataType &p_callable, int p_index) {
+	int index = p_index;
+	while (p_callable.callable_arg_types[index].is_infer_return_type() && p_callable.callable_arg_types[index].infer_parameter_index < index) {
+		index = p_callable.callable_arg_types[index].infer_parameter_index;
+	}
+	return p_callable.callable_arg_types[index];
+}
+
 // Structural typing: `p_source` can be used as `p_target` if it has every required key of `p_target`
 // with compatible types. Extra keys in `p_source` are allowed, unless `p_target` is exact.
 // Typed callables (`Callable[int, String]`).
@@ -6046,7 +6101,8 @@ bool GDScriptAnalyzer::is_callable_signature_compatible(const GDScriptParser::Da
 
 	const int checked_count = MIN(target_count, source_count);
 	for (int i = 0; i < checked_count; i++) {
-		const GDScriptParser::DataType &target_argument = p_target.callable_arg_types[i];
+		// `Callable[int, Infer[arg1]]`: the argument has the type of the argument it refers to.
+		const GDScriptParser::DataType &target_argument = get_callable_arg_type(p_target, i);
 		const GDScriptParser::DataType &source_parameter = p_source.callable_arg_types[i];
 		if (!target_argument.is_set() || !source_parameter.is_set() || !target_argument.is_hard_type() || !source_parameter.is_hard_type() || target_argument.is_variant() || source_parameter.is_variant()) {
 			continue; // Untyped on either side: checked at runtime.
@@ -6146,6 +6202,7 @@ void GDScriptAnalyzer::set_callable_signature_from_function(GDScriptParser::Data
 		GDScriptParser::DataType parameter_type = parameter->type_constraint;
 		parameter_type.is_constant = false;
 		parameter_type.is_read_only = false;
+		set_callable_arg_infer_from_parameter(parameter_type, parameter);
 		r_type.callable_arg_types.push_back(parameter_type);
 		if (parameter->initializer != nullptr) {
 			r_type.callable_default_arg_count++;

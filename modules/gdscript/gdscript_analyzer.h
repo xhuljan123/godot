@@ -228,6 +228,9 @@ class GDScriptAnalyzer {
 	static bool is_struct_mismatch(const GDScriptParser::DataType &p_target, const GDScriptParser::DataType &p_source);
 	void flush_pending_struct_key_errors();
 	// Typed callables (`Callable[int, String]`).
+	static void set_callable_arg_infer(GDScriptParser::DataType &r_type, int p_index);
+	static void set_callable_arg_infer_from_parameter(GDScriptParser::DataType &r_type, const GDScriptParser::ParameterNode *p_parameter);
+	static const GDScriptParser::DataType &get_callable_arg_type(const GDScriptParser::DataType &p_callable, int p_index);
 	static bool is_callable_signature_compatible(const GDScriptParser::DataType &p_target, const GDScriptParser::DataType &p_source, String *r_reason = nullptr);
 	static bool is_callable_return_compatible(const GDScriptParser::DataType &p_target, const GDScriptParser::DataType &p_source, String *r_reason = nullptr);
 	static bool is_callable_return_unsafe(const GDScriptParser::DataType &p_target, const GDScriptParser::DataType &p_source);

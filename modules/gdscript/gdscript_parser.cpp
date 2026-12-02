@@ -3990,7 +3990,7 @@ bool GDScriptParser::is_struct_key_on_next_line() const {
 // (`p_is_key_type`). A name that isn't a key of the struct is left for the analyzer (a parameter, like in `Infer[param]`).
 // A nested struct type marks its own keys.
 void GDScriptParser::mark_struct_key_infer(const TypeNode::StructField &p_field, int p_field_index, const HashMap<StringName, int> &p_keys, TypeNode *p_type, bool p_is_key_type) {
-	if (p_type == nullptr || p_type->is_struct) {
+	if (p_type == nullptr || p_type->is_struct || p_type->infer_callable_arg_index >= 0) {
 		return;
 	}
 	if (p_type->is_infer || p_type->is_infer_value) {
@@ -4022,6 +4022,48 @@ void GDScriptParser::mark_struct_key_infer(const TypeNode::StructField &p_field,
 		mark_struct_key_infer(p_field, p_field_index, p_keys, element, false);
 	}
 	mark_struct_key_infer(p_field, p_field_index, p_keys, p_type->callable_return_type, false);
+}
+
+// `Infer[argN]` in the type of the argument at `p_arg_index` of a `Callable[...]` type with `p_arg_count` arguments, where `argN`
+// is one of its arguments (`arg1` is the first): marks it (`infer_callable_arg_index`), so each `call()` types it from the argument
+// passed for `argN` instead of from a parameter. `argN` must come before the argument, and `Infer` must be the whole type of the
+// argument (`p_is_arg_type`). A name that isn't one of its arguments is left for the analyzer (a parameter, like in `Infer[param]`).
+// A nested `Callable[...]` type marks its own arguments.
+void GDScriptParser::mark_callable_arg_infer(int p_arg_count, int p_arg_index, TypeNode *p_type, bool p_is_arg_type) {
+	if (p_type == nullptr || p_type->is_callable_signature || p_type->infer_callable_arg_index >= 0) {
+		return;
+	}
+	if (p_type->is_infer) {
+		if (p_type->infer_expression == nullptr || p_type->infer_expression->type != Node::IDENTIFIER || p_type->infer_struct_key != StringName()) {
+			return;
+		}
+		IdentifierNode *name_node = static_cast<IdentifierNode *>(p_type->infer_expression);
+		const String name = name_node->name;
+		if (!name.begins_with("arg") || name.length() < 4 || name[3] == '0' || !name.substr(3).is_valid_int()) {
+			return;
+		}
+		const int referenced = name.substr(3).to_int() - 1;
+		if (referenced >= p_arg_count) {
+			return;
+		}
+		// Marked even when invalid, so the analyzer doesn't also report it as a missing parameter.
+		p_type->infer_callable_arg_index = referenced;
+		if (!p_is_arg_type) {
+			push_error(vformat(R"*("Infer[%s]" can only be the whole type of an argument of "Callable", like "Callable[int, Infer[arg1]]".)*", name), name_node);
+		} else if (referenced == p_arg_index) {
+			push_error(vformat(R"*("Infer" in the type of argument %d of "Callable" cannot refer to the argument itself. Use an earlier argument.)*", p_arg_index + 1), name_node);
+		} else if (referenced > p_arg_index) {
+			push_error(vformat(R"*("Infer" in the type of argument %d of "Callable" can only refer to an earlier argument, but "%s" comes after it.)*", p_arg_index + 1, name), name_node);
+		}
+		return;
+	}
+	for (TypeNode *element : p_type->container_types) {
+		mark_callable_arg_infer(p_arg_count, p_arg_index, element, false);
+	}
+	for (TypeNode::StructField &field : p_type->struct_fields) {
+		mark_callable_arg_infer(p_arg_count, p_arg_index, field.type, false);
+	}
+	mark_callable_arg_infer(p_arg_count, p_arg_index, p_type->callable_return_type, false);
 }
 
 GDScriptParser::TypeNode *GDScriptParser::parse_type(bool p_allow_void) {
@@ -4300,6 +4342,14 @@ GDScriptParser::TypeNode *GDScriptParser::parse_type(bool p_allow_void) {
 			}
 			pop_multiline();
 			consume(GDScriptTokenizer::Token::BRACKET_CLOSE, R"(Expected closing "]" after "Callable" return type.)");
+		}
+		// `Callable[int, Infer[arg1]]`: arguments typed from earlier arguments.
+		const int arg_count = (int)type->container_types.size();
+		for (int i = 0; i < arg_count; i++) {
+			mark_callable_arg_infer(arg_count, i, type->container_types[i], true);
+		}
+		if (type->callable_return_type != nullptr) {
+			mark_callable_arg_infer(arg_count, arg_count, type->callable_return_type, false);
 		}
 		complete_extents(type);
 		return type;

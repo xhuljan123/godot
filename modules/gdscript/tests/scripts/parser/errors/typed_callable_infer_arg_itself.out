@@ -1,0 +1,2 @@
+GDTEST_PARSER_ERROR
+"Infer" in the type of argument 2 of "Callable" cannot refer to the argument itself. Use an earlier argument.

@@ -1,0 +1,2 @@
+GDTEST_PARSER_ERROR
+"Infer" in the type of argument 1 of "Callable" can only refer to an earlier argument, but "arg2" comes after it.

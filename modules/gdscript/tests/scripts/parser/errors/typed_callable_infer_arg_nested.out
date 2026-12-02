@@ -1,0 +1,2 @@
+GDTEST_PARSER_ERROR
+"Infer[arg1]" can only be the whole type of an argument of "Callable", like "Callable[int, Infer[arg1]]".

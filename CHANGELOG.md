@@ -389,6 +389,19 @@ func _ready():
 	on_hit = func(text: String) -> bool: return true # Error: incompatible signature.
 ```
 
+An argument type can be `Infer[argN]`, where `argN` is an earlier argument (`arg1` is the first one). Each `call()` (and `bind_strict()`) types it from the value passed for `argN`, the same way as `Infer[param]` in a function. When an assigned function is checked, the argument has the type of `argN`. `Infer[argN]` must be the whole type of the argument: `Array[Infer[arg1]]` is an error, and so is referring to the argument itself or to a later one. Inside a `Callable[...]` type, `argN` always means one of its own arguments, even in a function that has a parameter with the same name.
+
+```gdscript
+type Pair = Callable[Variant, Infer[arg1]]
+
+var pair: Pair = func(a, b): print(a, b)
+pair.call(1, 2)
+pair.call("a", "b")
+pair.call(1, "two") # Error: argument 2 should be "int".
+
+var add: Callable[int, Infer[arg1]] = func(a: int, b: String): pass # Error: parameter 2 cannot receive "int".
+```
+
 #### FunctionArgType
 
 `FunctionArgType[function]` is a typed callable with the argument types of a function (like `Parameters<typeof foo>` in TypeScript). Arguments with a default value stay optional, and the return type isn't included. The function can be a function of the current class, of another class (`Other.function`) or a typed callable constant.
@@ -842,6 +855,17 @@ var total: int = foo.call(1) # OK, arg2 is optional.
 foo.call("1") # Error: argument 1 should be "int".
 
 var printer := inferType(func(text: String): print(text)) # Callable[String] (no return value)
+```
+
+Parameters declared with `Infer` keep it in the signature, so `call()` is checked as it is for a call to the function: `b: Infer[a]` becomes `Infer[arg1]`, and `Array[Infer[a]]` and `Infer[source[key]]` parameters are typed from the arguments of each `call()`.
+
+```gdscript
+var join := inferType(func(a, b: Infer[a]): print(a, b)) # Callable[Variant, Infer[arg1]]
+join.call(1, "two") # Error: argument 2 should be "int".
+
+var set_setting := inferType(func(key: KeysOf[Settings], value: Infer[Settings[key]]): pass)
+set_setting.call("volume", 0.5)
+set_setting.call("volume", "loud") # Error: "volume" is a float.
 ```
 
 A variable declared with `:=` from `inferType(func ...)` keeps the signature (a `:=` variable from a plain lambda stays an untyped `Callable`).

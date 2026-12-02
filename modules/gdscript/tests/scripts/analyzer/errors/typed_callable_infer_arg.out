@@ -1,0 +1,17 @@
+GDTEST_ANALYZER_ERROR
+>> ERROR at line 7: Cannot pass a value of type "String" as "int".
+>> ERROR at line 7: Invalid argument for "call()" function: argument 2 should be "int" but is "String".
+>> ERROR at line 11: Cannot pass a value of type "String" as "int".
+>> ERROR at line 11: Invalid argument for "call()" function: argument 2 should be "int" but is "String".
+>> ERROR at line 13: Cannot pass a value of type "int" as "String".
+>> ERROR at line 13: Invalid argument for "call()" function: argument 2 should be "String" but is "int".
+>> ERROR at line 15: Cannot pass a value of type "String" as "int".
+>> ERROR at line 15: Invalid argument for "call()" function: argument 2 should be "int" but is "String".
+>> ERROR at line 16: Cannot assign a value of type Callable[int, Infer[arg1]][Variant] to variable "text" with specified type String.
+>> ERROR at line 17: Invalid argument for "apply()" function: argument 1 should be "Callable[int, Infer[arg1]]" but is "Callable[int, String]". Parameter 2 of the function is "String", which cannot receive "int".
+>> ERROR at line 18: Cannot pass a value of type "String" as "int".
+>> ERROR at line 18: Invalid argument for "bind_strict()" function: argument 2 should be "int" but is "String".
+>> ERROR at line 22: Cannot pass a value of type "int" as "String".
+>> ERROR at line 22: Invalid argument for "call()" function: argument 2 should be "String" but is "int".
+>> ERROR at line 24: Cannot include a value of type "String" as "int".
+>> ERROR at line 24: Cannot have an element of type "String" in an array of type "Array[int]".

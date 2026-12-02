@@ -1643,6 +1643,10 @@ public:
 		// `Infer[key]` / `Infer[Source[key]]` as the type of a struct key, where `key` is an earlier key of the same struct
 		// (set by the parser): typed from the value given for `key` in each struct literal, not from a parameter.
 		StringName infer_struct_key;
+		// `Infer[argN]` as the type of an argument of a `Callable[...]` type (`Callable[int, Infer[arg1]]`, set by the parser):
+		// the index of the argument it refers to (`arg1` is the first one). At each `call()`, the argument is typed from the
+		// argument passed for it, like `Infer[param]` in a function. -1 for any other type.
+		int infer_callable_arg_index = -1;
 
 		// `List["foo", "bar", 1]`: the accepted values (constant expressions).
 		bool is_value_list = false;
@@ -2085,6 +2089,7 @@ private:
 	TypeNode *parse_type(bool p_allow_void = false);
 	bool is_struct_key_on_next_line() const;
 	void mark_struct_key_infer(const TypeNode::StructField &p_field, int p_field_index, const HashMap<StringName, int> &p_keys, TypeNode *p_type, bool p_is_key_type);
+	void mark_callable_arg_infer(int p_arg_count, int p_arg_index, TypeNode *p_type, bool p_is_arg_type);
 
 public:
 	// Whether an attribute/subscript/call chain contains an optional link (`?.`).
