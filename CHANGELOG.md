@@ -355,6 +355,17 @@ func _ready():
 
 If the enum has a value that isn't a key, it's an error: `Key 2 of "Tile" does not exist in struct type "DictionaryWithKeys[List[0, 1], float]".`
 
+With int keys too, values typed as a `List` or `KeysOf` take string literals that are among its values:
+
+```gdscript
+enum Effect { TRAP, GIFT }
+const NAMES: DictionaryWithKeys[ValuesOf[Effect], KeysOf[I18n.MappedType]] = {
+	Effect.TRAP: "MAP_EFFECT_TRAP",
+	Effect.GIFT: "MAP_EFFECT_GIFT",
+}
+var labels: DictionaryWithKeys[ValuesOf[Effect], List["trap", "gift"]] = { Effect.TRAP: "trap", Effect.GIFT: "box" } # Error: "box" isn't one of the values.
+```
+
 #### NestedArray and NestedDictionary
 
 `NestedArray[...]` and `NestedDictionary[...]` work like `Array` and `Dictionary`, but their element types can be typed collections. `Array` and `Dictionary` are unchanged (`Array[Array[int]]` is still an error).

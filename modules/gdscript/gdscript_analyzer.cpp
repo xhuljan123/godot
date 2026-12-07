@@ -5286,14 +5286,20 @@ void GDScriptAnalyzer::check_merge_objects_excess_keys(const GDScriptParser::Cal
 
 // The value given for `p_key` in a struct literal, against the type of that key (`p_expected_type`). Constant values are
 // converted to it (setting `r_changed_constant_value` when the folded literal must be updated).
-void GDScriptAnalyzer::check_struct_literal_value(const StringName &p_key, GDScriptParser::ExpressionNode *p_value, const GDScriptParser::DataType &p_expected_type, bool &r_changed_constant_value) {
-	// Nested literals (structs, typed arrays and dictionaries).
+// Prepares the value of a struct literal key for the check against the key's type (`p_expected_type`): nested literals
+// (structs, typed arrays and dictionaries) get that type, and constant values are converted to it, so a string literal
+// can be a value of a `List[...]`/`KeysOf[...]` key (setting `r_changed_constant_value` when the folded literal must be updated).
+void GDScriptAnalyzer::convert_struct_literal_value(GDScriptParser::ExpressionNode *p_value, const GDScriptParser::DataType &p_expected_type, bool &r_changed_constant_value) {
 	update_literal_for_expected_type(p_value, p_expected_type);
 	if (p_value->is_constant && p_expected_type.is_hard_type() && (p_expected_type.is_value_list_type() || is_type_compatible(p_expected_type, p_value->type_constraint, true))) {
 		GDScriptParser::DataType before = p_value->type_constraint;
 		update_const_expression_builtin_type(p_value, p_expected_type, "assign");
 		r_changed_constant_value = r_changed_constant_value || before.builtin_type != p_value->type_constraint.builtin_type;
 	}
+}
+
+void GDScriptAnalyzer::check_struct_literal_value(const StringName &p_key, GDScriptParser::ExpressionNode *p_value, const GDScriptParser::DataType &p_expected_type, bool &r_changed_constant_value) {
+	convert_struct_literal_value(p_value, p_expected_type, r_changed_constant_value);
 
 	const GDScriptParser::DataType &actual_type = p_value->type_constraint;
 	if (p_expected_type.is_variant()) {
@@ -5399,7 +5405,7 @@ void GDScriptAnalyzer::update_struct_literal(GDScriptParser::DictionaryNode *p_d
 			}
 			found_keys[key] = key_node;
 			const GDScriptParser::DataType &int_key_expected_type = p_struct_type.struct_key_types[int_key_index];
-			update_literal_for_expected_type(value_node, int_key_expected_type);
+			convert_struct_literal_value(value_node, int_key_expected_type, changed_constant_value);
 			const GDScriptParser::DataType &int_key_actual_type = value_node->type_constraint;
 			if (int_key_expected_type.is_variant()) {
 				continue;

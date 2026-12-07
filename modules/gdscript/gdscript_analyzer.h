@@ -220,6 +220,7 @@ class GDScriptAnalyzer {
 	void update_array_literal_element_type(GDScriptParser::ArrayNode *p_array, const GDScriptParser::DataType &p_element_type);
 	void update_dictionary_literal_element_type(GDScriptParser::DictionaryNode *p_dictionary, const GDScriptParser::DataType &p_key_element_type, const GDScriptParser::DataType &p_value_element_type);
 	void update_struct_literal(GDScriptParser::DictionaryNode *p_dictionary, const GDScriptParser::DataType &p_struct_type);
+	void convert_struct_literal_value(GDScriptParser::ExpressionNode *p_value, const GDScriptParser::DataType &p_expected_type, bool &r_changed_constant_value);
 	void check_struct_literal_value(const StringName &p_key, GDScriptParser::ExpressionNode *p_value, const GDScriptParser::DataType &p_expected_type, bool &r_changed_constant_value);
 	void update_literal_for_expected_type(GDScriptParser::ExpressionNode *p_expression, const GDScriptParser::DataType &p_expected_type);
 	static bool is_value_list_compatible(const GDScriptParser::DataType &p_target, const GDScriptParser::DataType &p_source, String *r_reason = nullptr);
