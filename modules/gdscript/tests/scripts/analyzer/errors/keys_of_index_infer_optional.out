@@ -1,0 +1,2 @@
+GDTEST_ANALYZER_ERROR
+>> ERROR at line 7: Cannot infer the type of "value" variable because the value doesn't have a set type.

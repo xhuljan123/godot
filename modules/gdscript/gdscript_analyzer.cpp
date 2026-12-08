@@ -8840,8 +8840,9 @@ void GDScriptAnalyzer::reduce_subscript(GDScriptParser::SubscriptNode *p_subscri
 				// Struct access with a `KeysOf`/`List` key of strings (`value[key]`), or an enum-typed key for int keys
 				// (`DictionaryWithKeys[ValuesOf[MyEnum], T]` indexed with a `MyEnum` variable or parameter, whose possible
 				// values are the values of the enum). Every accepted key must exist in the struct.
-				// If all of them have the same type, the result has it as a weak type: known for completion, but the
-				// access stays a regular dictionary access, checked at runtime when assigned to a typed variable.
+				// If all of them have the same type, the result has it. It is a hard type (`var value := struct[key]` infers it)
+				// when every key reads as one, like a constant key: required keys, or optional ones with a default or a nullable type.
+				// Otherwise it is a weak type: known for completion, but checked at runtime when assigned to a typed variable.
 				Vector<Variant> index_keys;
 				if (index_type.kind == GDScriptParser::DataType::ENUM) {
 					for (const KeyValue<StringName, int64_t> &E : index_type.enum_values) {
@@ -8853,6 +8854,7 @@ void GDScriptAnalyzer::reduce_subscript(GDScriptParser::SubscriptNode *p_subscri
 				GDScriptParser::DataType common_type;
 				bool has_common_type = true;
 				bool all_keys_exist = true;
+				bool all_keys_hard = true;
 				for (int i = 0; i < index_keys.size(); i++) {
 					const Variant &key = index_keys[i];
 					const int key_index = base_type.find_struct_key_value(key);
@@ -8862,6 +8864,7 @@ void GDScriptAnalyzer::reduce_subscript(GDScriptParser::SubscriptNode *p_subscri
 						break;
 					}
 					const GDScriptParser::DataType key_type = get_struct_key_read_type(base_type, key_index);
+					all_keys_hard = all_keys_hard && key_type.is_hard_type();
 					if (i == 0) {
 						common_type = key_type;
 					} else if (key_type.to_string_expanded() != common_type.to_string_expanded()) {
@@ -8870,11 +8873,11 @@ void GDScriptAnalyzer::reduce_subscript(GDScriptParser::SubscriptNode *p_subscri
 				}
 				if (all_keys_exist && has_common_type && common_type.is_set() && !common_type.is_variant()) {
 					result_type = common_type;
-					if (base_type.dictionary_with_keys_source.is_empty() || base_type.dictionary_with_keys_is_record) {
-						result_type.type_source = GDScriptParser::DataType::INFERRED;
-					}
-					// Else a `DictionaryWithKeys` has all of its keys (a `Record` may not), and its values are checked when it's assigned,
-					// so the type is known (like with a constant key) and can be inferred (`var cost := costs[tile]`).
+					// A `DictionaryWithKeys` has all of its keys and a struct has its required ones (a `Record` may miss any), and their
+					// values are checked when it's assigned, so the type is known (like with a constant key) and can be inferred
+					// (`var cost := costs[tile]`).
+					const bool is_known = all_keys_hard && !base_type.dictionary_with_keys_is_record;
+					result_type.type_source = is_known ? GDScriptParser::DataType::ANNOTATED_EXPLICIT : GDScriptParser::DataType::INFERRED;
 				} else {
 					result_type.kind = GDScriptParser::DataType::VARIANT;
 				}
