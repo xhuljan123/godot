@@ -79,6 +79,86 @@ String GDScriptDataType::validate_struct(const Dictionary &p_dictionary, const S
 	return String();
 }
 
+// `p_value` as `p_type`: itself when it already is, or with its containers converted (see `convert_containers()`).
+static bool convert_container_element(const GDScriptDataType &p_type, const Variant &p_value, Variant &r_converted) {
+	if (p_type.is_type(p_value, true)) {
+		r_converted = p_value;
+		return true;
+	}
+	return p_type.convert_containers(p_value, r_converted);
+}
+
+// Converts `p_value` to this type when only the types of its containers differ: an untyped (or differently typed) array or
+// dictionary becomes a typed one, also in the keys of a struct and in the elements of a container. For values whose
+// containers lost their types, like a resource loaded from the binary format (which only keeps the type of the top-level
+// container) or a dictionary received through an RPC. Returns false when an element can't be converted.
+bool GDScriptDataType::convert_containers(const Variant &p_value, Variant &r_converted) const {
+	if (kind != BUILTIN || p_value.get_type() != builtin_type) {
+		return false;
+	}
+
+	if (builtin_type == Variant::ARRAY && has_container_element_type(0)) {
+		const GDScriptDataType &element_type = container_element_types[0];
+		const Array source = p_value;
+		Array elements;
+		elements.resize(source.size());
+		for (int i = 0; i < source.size(); i++) {
+			Variant element;
+			if (!convert_container_element(element_type, source[i], element)) {
+				return false;
+			}
+			elements[i] = element;
+		}
+		r_converted = Array(elements, element_type.builtin_type, element_type.native_type, element_type.script_type);
+		return true;
+	}
+
+	if (builtin_type == Variant::DICTIONARY && has_container_element_types()) {
+		const GDScriptDataType key_type = get_container_element_type_or_variant(0);
+		const GDScriptDataType value_type = get_container_element_type_or_variant(1);
+		const Dictionary source = p_value;
+		Dictionary entries;
+		for (const KeyValue<Variant, Variant> &entry : source) {
+			Variant key;
+			Variant value;
+			if (!convert_container_element(key_type, entry.key, key) || !convert_container_element(value_type, entry.value, value)) {
+				return false;
+			}
+			entries[key] = value;
+		}
+		r_converted = Dictionary(entries, key_type.builtin_type, key_type.native_type, key_type.script_type, value_type.builtin_type, value_type.native_type, value_type.script_type);
+		return true;
+	}
+
+	if (is_struct_type()) {
+		const Dictionary source = p_value;
+		Dictionary result = source.duplicate();
+		for (int i = 0; i < struct_keys.size(); i++) {
+			Variant key = i < struct_key_values.size() ? struct_key_values[i] : Variant(struct_keys[i]);
+			const Variant *value = source.getptr(key);
+			if (value == nullptr && i < struct_key_values.size()) {
+				key = struct_keys[i];
+				value = source.getptr(key);
+			}
+			if (value == nullptr) {
+				continue;
+			}
+			Variant converted;
+			if (!convert_container_element(struct_key_types[i], *value, converted)) {
+				return false;
+			}
+			result[key] = converted;
+		}
+		if (!validate_struct(result).is_empty()) {
+			return false;
+		}
+		r_converted = result;
+		return true;
+	}
+
+	return false;
+}
+
 bool GDScriptDataType::has_value_list_value(const Variant &p_value) const {
 	const bool is_string = p_value.get_type() == Variant::STRING || p_value.get_type() == Variant::STRING_NAME;
 	for (const Variant &value : value_list_values) {

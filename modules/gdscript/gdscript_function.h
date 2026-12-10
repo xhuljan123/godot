@@ -86,6 +86,7 @@ public:
 	String get_value_list_text() const;
 	// Checks the keys and values of `p_dictionary` against the struct shape. Returns an empty string on success, or the reason of the failure.
 	String validate_struct(const Dictionary &p_dictionary, const String &p_path = String()) const;
+	bool convert_containers(const Variant &p_value, Variant &r_converted) const;
 	String to_string() const;
 
 	bool can_contain_object() const {

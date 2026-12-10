@@ -1109,13 +1109,18 @@ bool GDScript::_set(const StringName &p_name, const Variant &p_value) {
 			Variant tmp;
 			const Variant *value = &p_value;
 			if (!member->data_type.is_type(p_value)) {
-				const Variant *args = &p_value;
-				Callable::CallError err;
-				Variant::construct(member->data_type.builtin_type, tmp, &args, 1, err);
-				if (err.error != Callable::CallError::CALL_OK || !member->data_type.is_type(tmp)) {
-					return false;
+				// Containers that lost their types (a binary resource, an RPC) are converted to the variable's.
+				if (member->data_type.convert_containers(p_value, tmp)) {
+					value = &tmp;
+				} else {
+					const Variant *args = &p_value;
+					Callable::CallError err;
+					Variant::construct(member->data_type.builtin_type, tmp, &args, 1, err);
+					if (err.error != Callable::CallError::CALL_OK || !member->data_type.is_type(tmp)) {
+						return false;
+					}
+					value = &tmp;
 				}
-				value = &tmp;
 			}
 			if (likely(top->valid) && member->setter) {
 				const Variant *args = value;
@@ -1625,13 +1630,18 @@ bool GDScriptInstance::set(const StringName &p_name, const Variant &p_value) {
 			Variant tmp;
 			const Variant *value = &p_value;
 			if (!member->data_type.is_type(p_value)) {
-				const Variant *args = &p_value;
-				Callable::CallError err;
-				Variant::construct(member->data_type.builtin_type, tmp, &args, 1, err);
-				if (err.error != Callable::CallError::CALL_OK || !member->data_type.is_type(tmp)) {
-					return false;
+				// Containers that lost their types (a binary resource, an RPC) are converted to the variable's.
+				if (member->data_type.convert_containers(p_value, tmp)) {
+					value = &tmp;
+				} else {
+					const Variant *args = &p_value;
+					Callable::CallError err;
+					Variant::construct(member->data_type.builtin_type, tmp, &args, 1, err);
+					if (err.error != Callable::CallError::CALL_OK || !member->data_type.is_type(tmp)) {
+						return false;
+					}
+					value = &tmp;
 				}
-				value = &tmp;
 			}
 			if (likely(script->valid) && member->setter) {
 				const Variant *args = value;
@@ -1654,13 +1664,18 @@ bool GDScriptInstance::set(const StringName &p_name, const Variant &p_value) {
 				Variant tmp;
 				const Variant *value = &p_value;
 				if (!member->data_type.is_type(p_value)) {
-					const Variant *args = &p_value;
-					Callable::CallError err;
-					Variant::construct(member->data_type.builtin_type, tmp, &args, 1, err);
-					if (err.error != Callable::CallError::CALL_OK || !member->data_type.is_type(tmp)) {
-						return false;
+					// Containers that lost their types (a binary resource, an RPC) are converted to the variable's.
+					if (member->data_type.convert_containers(p_value, tmp)) {
+						value = &tmp;
+					} else {
+						const Variant *args = &p_value;
+						Callable::CallError err;
+						Variant::construct(member->data_type.builtin_type, tmp, &args, 1, err);
+						if (err.error != Callable::CallError::CALL_OK || !member->data_type.is_type(tmp)) {
+							return false;
+						}
+						value = &tmp;
 					}
-					value = &tmp;
 				}
 				if (likely(sptr->valid) && member->setter) {
 					const Variant *args = value;
