@@ -699,6 +699,30 @@ bool GDScriptAnalyzer::is_struct_extractable_export(const GDScriptParser::Variab
 	return exported;
 }
 
+// The names of the (non-static) member variables of a GDScript class, including inherited ones, in declaration order (base
+// classes first), like the keys of `make_struct_type_from_class()`. The variables aren't resolved, so this can be used while
+// one of them is being resolved (see `KeysOf[MyClass]`).
+Vector<Variant> GDScriptAnalyzer::get_class_variable_names(const GDScriptParser::ClassNode *p_class) {
+	List<const GDScriptParser::ClassNode *> class_chain;
+	for (const GDScriptParser::ClassNode *klass = p_class; klass != nullptr;) {
+		class_chain.push_front(klass);
+		klass = klass->base_type.kind == GDScriptParser::DataType::CLASS ? klass->base_type.class_type : nullptr;
+	}
+	Vector<Variant> names;
+	for (const GDScriptParser::ClassNode *klass : class_chain) {
+		for (uint32_t i = 0; i < klass->members.size(); i++) {
+			if (klass->members[i].type != GDScriptParser::ClassNode::Member::VARIABLE || klass->members[i].variable->is_static) {
+				continue;
+			}
+			const String name = klass->members[i].variable->identifier->name;
+			if (!names.has(name)) {
+				names.push_back(name);
+			}
+		}
+	}
+	return names;
+}
+
 // Struct type with a key for each (non-static) member variable of a GDScript class, including inherited ones.
 // Variables without a default value are required keys, variables with one are optional. Used by `StructFromClass[...]` and `StructRef`.
 // With `p_exported_only` (`ExtractExportableVars[...]`), only `@export` variables become keys, and all of them are required,
@@ -940,10 +964,9 @@ GDScriptParser::DataType GDScriptAnalyzer::resolve_keys_of_type(GDScriptParser::
 			}
 		} else if (source_type.kind == GDScriptParser::DataType::CLASS && source_type.class_type != nullptr && !p_values) {
 			// `KeysOf[MyClass]`: the names of its (non-static) member variables, like `KeysOf[StructFromClass[MyClass]]`.
-			const GDScriptParser::DataType class_struct = make_struct_type_from_class(source_type.class_type, argument);
-			for (int i = 0; i < class_struct.struct_keys.size(); i++) {
-				values.push_back(class_struct.get_struct_key_value(i));
-			}
+			// Only the names are needed, so the variables aren't resolved: a variable of the class can use the keys in its own
+			// type (`var flags: Record[KeysOf[MyClass], bool]`, also through a type alias) without a cyclic reference.
+			values = get_class_variable_names(source_type.class_type);
 		} else if (source_type.is_value_list_type()) {
 			values = source_type.value_list_values;
 		} else {

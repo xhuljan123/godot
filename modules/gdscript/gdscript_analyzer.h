@@ -123,6 +123,7 @@ class GDScriptAnalyzer {
 	static bool is_nested_container_type_name(const GDScriptParser::TypeNode *p_type);
 	static bool is_container_element_type_equal(const GDScriptParser::DataType &p_target, const GDScriptParser::DataType &p_source);
 	GDScriptParser::DataType make_struct_type_from_class(GDScriptParser::ClassNode *p_class, const GDScriptParser::Node *p_source, bool p_exported_only = false);
+	static Vector<Variant> get_class_variable_names(const GDScriptParser::ClassNode *p_class);
 	static bool is_struct_extractable_export(const GDScriptParser::VariableNode *p_variable);
 	GDScriptParser::DataType infer_struct_type_from_literal(GDScriptParser::DictionaryNode *p_dictionary);
 	GDScriptParser::DataType infer_literal_value_type(GDScriptParser::ExpressionNode *p_value);

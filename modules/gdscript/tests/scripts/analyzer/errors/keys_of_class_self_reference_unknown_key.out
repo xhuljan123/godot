@@ -1,0 +1,2 @@
+GDTEST_ANALYZER_ERROR
+>> ERROR at line 9: Key "nope" does not exist in struct type "Record[Keys, bool]".
