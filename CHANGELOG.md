@@ -553,6 +553,24 @@ func _ready():
 	set_weights(Bar, { KEY_1 = 1 }) # Error: Missing required key "KEY_2".
 ```
 
+The rest parameter can use it as its element type: `...rest: Array[Infer[param]]` checks every extra argument against the type of the argument passed for `param` (any regular parameter, since they all come before the rest parameter). Each extra argument is checked like an argument for a parameter of that type: constants are converted, and array and dictionary literals are typed by it. Inside the function, `rest` is an untyped `Array` (the extra arguments are always packed untyped). An argument for `param` whose type isn't known accepts any extra arguments. Only `Array[Infer[param]]` is supported for the rest parameter; other typed arrays are still an error.
+
+```gdscript
+static func first_defined(value: Variant, ...others: Array[Infer[value]]) -> Infer[value]:
+	if value:
+		return value
+	for other in others:
+		if other:
+			return other
+	return value
+
+func _ready():
+	var n: int = first_defined(0, 0, 7) # OK: 7.
+	first_defined("", "a", "b") # OK: every argument is a String.
+	first_defined("", 3) # Error: argument 2 should be "String" but is "int".
+	first_defined(0.0, 1) # OK: 1 is passed as 1.0.
+```
+
 #### BoundCallable
 
 `BoundCallable` is the type of the result of [`bind_strict()`](#callablebind_strict): a callable with all its arguments already bound, which can only be called with `call()` (or `call_deferred()`) without arguments. `BoundCallable[ReturnType]` also gives the return type.

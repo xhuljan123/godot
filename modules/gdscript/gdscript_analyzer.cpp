@@ -1838,6 +1838,102 @@ HashSet<int> GDScriptAnalyzer::apply_infer_parameter_types(GDScriptParser::CallN
 	return changed;
 }
 
+// `func foo(a, ...rest: Array[Infer[a]])`: links the element type of the rest parameter to the regular parameter `a`
+// (`ParameterNode::infer_element_parameter_indices`, one element). Inside the function, `rest` stays an untyped `Array`,
+// since the extra arguments are packed untyped; each call checks them (see `validate_infer_rest_arguments()`).
+// Any other use of `Infer` in the type of the rest parameter is an error from `resolve_datatype()`.
+void GDScriptAnalyzer::resolve_infer_rest_parameter_type(GDScriptParser::FunctionNode *p_function) {
+	GDScriptParser::ParameterNode *parameter = p_function->rest_parameter;
+	parameter->infer_element_parameter_indices.clear();
+	GDScriptParser::TypeNode *type = parameter->datatype_specifier;
+	if (type == nullptr || type->type_chain.size() != 1 || type->type_chain[0]->name != SNAME("Array") || type->container_types.size() != 1) {
+		return;
+	}
+	GDScriptParser::TypeNode *element = type->container_types[0];
+	if (element == nullptr || !element->is_infer) {
+		return;
+	}
+	if (element->infer_expression != nullptr && element->infer_expression->type != GDScriptParser::Node::IDENTIFIER) {
+		element->infer_parameter_index = -2; // Reported here, not again by `resolve_datatype()`.
+		push_error(R"*("Infer" in the type of the rest parameter expects the name of a regular parameter, like "func foo(a, ...rest: Array[Infer[a]])".)*", element->infer_expression);
+		return;
+	}
+	// All the regular parameters come before the rest parameter: any of them can be used.
+	const int index = resolve_infer_parameter_reference(p_function, (int)p_function->parameters.size(), element);
+	if (index >= 0) {
+		parameter->infer_element_parameter_indices.push_back(index);
+	}
+}
+
+// At a call to `func foo(a, ...rest: Array[Infer[a]])`: every argument after the regular ones must fit the type of the
+// argument passed for `a` (see `infer_type_from_call_argument()`), like an argument for a parameter of that type. Array and
+// dictionary literals are typed by it. A type that can't be inferred (`Variant`) accepts anything.
+void GDScriptAnalyzer::validate_infer_rest_arguments(GDScriptParser::CallNode *p_call, const GDScriptParser::FunctionNode *p_function, const List<GDScriptParser::DataType> &p_par_types, const GDScriptParser::DataType &p_unconverted_argument_type) {
+	const GDScriptParser::ParameterNode *rest = p_function->rest_parameter;
+	if (rest == nullptr || rest->infer_element_parameter_indices.is_empty() || rest->infer_element_parameter_indices[0] < 0) {
+		return;
+	}
+	const int first = (int)p_function->parameters.size();
+	if ((int)p_call->arguments.size() <= first) {
+		return;
+	}
+	GDScriptParser::DataType element_type = infer_type_from_call_argument(p_call, rest->infer_element_parameter_indices[0], p_par_types, p_unconverted_argument_type);
+	if (!element_type.is_set() || !element_type.is_hard_type() || element_type.is_variant()) {
+		return;
+	}
+	element_type.is_constant = false;
+	element_type.is_read_only = false;
+	element_type.is_meta_type = false;
+
+	for (int i = first; i < (int)p_call->arguments.size(); i++) {
+		GDScriptParser::ExpressionNode *argument = p_call->arguments[i];
+		if (argument == nullptr) {
+			continue;
+		}
+		if (argument->type == GDScriptParser::Node::ARRAY && element_type.has_container_element_type(0)) {
+			update_array_literal_element_type(static_cast<GDScriptParser::ArrayNode *>(argument), element_type.get_container_element_type(0));
+		} else if (argument->type == GDScriptParser::Node::DICTIONARY && element_type.is_struct_type()) {
+			update_struct_literal(static_cast<GDScriptParser::DictionaryNode *>(argument), element_type);
+		} else if (argument->type == GDScriptParser::Node::DICTIONARY && element_type.has_container_element_types()) {
+			update_dictionary_literal_element_type(static_cast<GDScriptParser::DictionaryNode *>(argument), element_type.get_container_element_type_or_variant(0), element_type.get_container_element_type_or_variant(1));
+		}
+		if (argument->is_constant) {
+			update_const_expression_builtin_type(argument, element_type, "pass");
+		}
+		const GDScriptParser::DataType arg_type = argument->type_constraint;
+
+		if (arg_type.is_variant() || !arg_type.is_hard_type()) {
+#ifdef DEBUG_ENABLED
+			mark_node_unsafe(argument);
+			parser->push_warning(argument, GDScriptWarning::UNSAFE_CALL_ARGUMENT, itos(i + 1), "function", p_call->function_name, element_type.to_string(), arg_type.to_string_strict());
+#endif // DEBUG_ENABLED
+		} else if (!is_type_compatible(element_type, arg_type, true)) {
+			if (is_struct_mismatch(element_type, arg_type) || !is_type_compatible(arg_type, element_type)) {
+				String struct_reason;
+				if (is_struct_mismatch(element_type, arg_type)) {
+					is_struct_compatible(element_type, arg_type, &struct_reason);
+					struct_reason = " " + struct_reason;
+				}
+				push_error(vformat(R"*(Invalid argument for "%s()" function: argument %d should be "%s" but is "%s".%s)*",
+								   p_call->function_name, i + 1, element_type.to_string(), arg_type.to_string(), struct_reason),
+						argument);
+#ifdef DEBUG_ENABLED
+			} else {
+				// Supertypes are acceptable for dynamic compliance, but it's unsafe.
+				mark_node_unsafe(p_call);
+				parser->push_warning(argument, GDScriptWarning::UNSAFE_CALL_ARGUMENT, itos(i + 1), "function", p_call->function_name, element_type.to_string(), arg_type.to_string_strict());
+#endif // DEBUG_ENABLED
+			}
+#ifdef DEBUG_ENABLED
+		} else if (element_type.kind == GDScriptParser::DataType::BUILTIN && element_type.builtin_type == Variant::INT && arg_type.kind == GDScriptParser::DataType::BUILTIN && arg_type.builtin_type == Variant::FLOAT) {
+			parser->push_warning(argument, GDScriptWarning::NARROWING_CONVERSION, p_call->function_name);
+#endif // DEBUG_ENABLED
+		} else if (is_struct_assignment_unsafe(element_type, arg_type)) {
+			mark_node_unsafe(argument); // The struct shape is validated when the function is called.
+		}
+	}
+}
+
 // A parameter with `Infer` nested in its type (see `resolve_infer_parameter_template_type()`) left out at a call: its default
 // value must fit the type from the other arguments, so it can only be left out where the default makes sense.
 // `func tr(key: KeysOf[Map], values: Infer[Map[key]] = {})` can be called as `tr("TITLE")` when `Map.TITLE` is
@@ -3842,6 +3938,7 @@ void GDScriptAnalyzer::resolve_function_signature(GDScriptParser::FunctionNode *
 	}
 
 	if (p_function->is_vararg()) {
+		resolve_infer_rest_parameter_type(p_function);
 		resolve_parameter(p_function->rest_parameter);
 		if (p_function->rest_parameter->datatype_specifier != nullptr) {
 			GDScriptParser::DataType specified_type = p_function->rest_parameter->type_constraint;
@@ -3856,6 +3953,12 @@ void GDScriptAnalyzer::resolve_function_signature(GDScriptParser::FunctionNode *
 			inferred_type.kind = GDScriptParser::DataType::BUILTIN;
 			inferred_type.builtin_type = Variant::ARRAY;
 			p_function->rest_parameter->type_constraint = inferred_type;
+		}
+		if (!p_function->rest_parameter->infer_element_parameter_indices.is_empty()) {
+			// `...rest: Array[Infer[a]]`: an untyped `Array` inside the function (the extra arguments are packed untyped);
+			// each call checks them against the type of the argument for `a` (see `validate_infer_rest_arguments()`).
+			p_function->rest_parameter->infer_call_site_type = p_function->rest_parameter->type_constraint;
+			p_function->rest_parameter->type_constraint.container_element_types.clear();
 		}
 #ifdef DEBUG_ENABLED
 		is_shadowing(p_function->rest_parameter->identifier, "function parameter", true);
@@ -7267,7 +7370,8 @@ void GDScriptAnalyzer::reduce_call(GDScriptParser::CallNode *p_call, bool p_is_a
 		}
 	}
 
-	if (get_function_signature(p_call, is_constructor, base_type, p_call->function_name, return_type, par_types, default_arg_count, method_flags)) {
+	GDScriptParser::FunctionNode *signature_function = nullptr; // For `...rest: Array[Infer[a]]` (see `validate_infer_rest_arguments()`).
+	if (get_function_signature(p_call, is_constructor, base_type, p_call->function_name, return_type, par_types, default_arg_count, method_flags, nullptr, &signature_function)) {
 		p_call->is_static = method_flags.has_flag(METHOD_FLAG_STATIC);
 		bool is_vararg = method_flags.has_flag(METHOD_FLAG_VARARG);
 
@@ -7381,7 +7485,20 @@ void GDScriptAnalyzer::reduce_call(GDScriptParser::CallNode *p_call, bool p_is_a
 			infer_unconverted_argument_type = p_call->arguments[return_type.infer_parameter_index]->type_constraint;
 		}
 
+		// `...rest: Array[Infer[a]]`: like above, the type of the argument for `a` before `validate_call_arg()`.
+		GDScriptParser::DataType rest_unconverted_argument_type;
+		const bool has_infer_rest = signature_function != nullptr && signature_function->is_vararg() && !signature_function->rest_parameter->infer_element_parameter_indices.is_empty();
+		if (has_infer_rest) {
+			const int source_index = signature_function->rest_parameter->infer_element_parameter_indices[0];
+			if (source_index < (int)p_call->arguments.size() && p_call->arguments[source_index] != nullptr) {
+				rest_unconverted_argument_type = p_call->arguments[source_index]->type_constraint;
+			}
+		}
+
 		validate_call_arg(par_types, default_arg_count, is_vararg, p_call);
+		if (has_infer_rest) {
+			validate_infer_rest_arguments(p_call, signature_function, par_types, rest_unconverted_argument_type);
+		}
 
 		if (base_type.kind == GDScriptParser::DataType::ENUM && base_type.is_meta_type) {
 			// Enum type is treated as a dictionary value for function calls.
@@ -9913,9 +10030,12 @@ GDScriptParser::DataType GDScriptAnalyzer::type_from_property(const PropertyInfo
 	return result;
 }
 
-bool GDScriptAnalyzer::get_function_signature(GDScriptParser::Node *p_source, bool p_is_constructor, GDScriptParser::DataType p_base_type, const StringName &p_function, GDScriptParser::DataType &r_return_type, List<GDScriptParser::DataType> &r_par_types, int &r_default_arg_count, BitField<MethodFlags> &r_method_flags, StringName *r_native_class) {
+bool GDScriptAnalyzer::get_function_signature(GDScriptParser::Node *p_source, bool p_is_constructor, GDScriptParser::DataType p_base_type, const StringName &p_function, GDScriptParser::DataType &r_return_type, List<GDScriptParser::DataType> &r_par_types, int &r_default_arg_count, BitField<MethodFlags> &r_method_flags, StringName *r_native_class, GDScriptParser::FunctionNode **r_function) {
 	r_method_flags = METHOD_FLAGS_DEFAULT;
 	r_default_arg_count = 0;
+	if (r_function) {
+		*r_function = nullptr;
+	}
 	if (r_native_class) {
 		*r_native_class = StringName();
 	}
@@ -10030,6 +10150,9 @@ bool GDScriptAnalyzer::get_function_signature(GDScriptParser::Node *p_source, bo
 		}
 		if (found_function->is_vararg()) {
 			r_method_flags.set_flag(METHOD_FLAG_VARARG);
+		}
+		if (r_function) {
+			*r_function = found_function;
 		}
 		r_return_type = p_is_constructor ? p_base_type : found_function->return_type_constraint;
 		r_return_type.is_meta_type = false;

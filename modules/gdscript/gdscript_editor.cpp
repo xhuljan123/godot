@@ -994,7 +994,9 @@ static String _make_arguments_hint(const GDScriptParser::FunctionNode *p_functio
 			arghint += String::chr(0xFFFF);
 		}
 		const GDScriptParser::ParameterNode *rest_param = p_function->rest_parameter;
-		arghint += "..." + rest_param->identifier->name + ": " + rest_param->type_constraint.to_string_with_alias();
+		const String rest_infer_type = GDScriptParser::get_infer_parameter_type_string(p_function, rest_param);
+		// `...rest: Array[Infer[a]]`: checked against the arguments at each call.
+		arghint += "..." + rest_param->identifier->name + ": " + (rest_infer_type.is_empty() ? rest_param->type_constraint.to_string_with_alias() : rest_infer_type);
 		if (p_arg_idx >= p_function->parameters.size()) {
 			arghint += String::chr(0xFFFF);
 		}

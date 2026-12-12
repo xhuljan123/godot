@@ -1,0 +1,9 @@
+GDTEST_ANALYZER_ERROR
+>> ERROR at line 4: "Infer" cannot use the rest parameter "others". Use a regular parameter instead.
+>> ERROR at line 7: "Infer" expects the name of a parameter of the function, but "missing" is not a parameter of "unknown()".
+>> ERROR at line 11: Cannot pass a value of type "String" as "int".
+>> ERROR at line 11: Invalid argument for "count()" function: argument 3 should be "int" but is "String".
+>> ERROR at line 12: Cannot pass a value of type "int" as "String".
+>> ERROR at line 12: Invalid argument for "count()" function: argument 3 should be "String" but is "int".
+>> ERROR at line 13: Cannot include a value of type "String" as "int".
+>> ERROR at line 13: Cannot have an element of type "String" in an array of type "Array[int]".
